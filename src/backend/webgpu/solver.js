@@ -131,6 +131,10 @@ export class SolverWebGPU {
 
   async _alocar() {
     const { device, N } = this;
+    /* O escopo abre ANTES das alocações. Ele era aberto depois delas e fechado
+     * em seguida — não cobria nada, e uma alocação recusada passava em branco
+     * até a primeira leitura falhar, bem longe daqui. */
+    device.pushErrorScope('out-of-memory');
     const bytesFatia = this.dirsPorBuffer * N * 4;
 
     const criar = (tam, uso, rotulo) => {
@@ -164,9 +168,13 @@ export class SolverWebGPU {
 
     /* Um erro de alocação em WebGPU chega de forma assíncrona no device; sem
      * este dreno ele viraria um `undefined` sem explicação lá na frente. */
-    device.pushErrorScope('out-of-memory');
     const erro = await device.popErrorScope();
     if (erro) {
+      /* Devolve o que chegou a ser alocado: quem pega este erro vai tentar um
+       * preset menor, e não pode encontrar a memória ainda ocupada por este. */
+      for (const b of [...this.popA, ...this.popB, this.tipo, this.macros,
+        this.params, this.parciais, this.totalForca, this.nPart,
+        this.leituraForca]) b?.destroy();
       throw new Error(
         `VRAM insuficiente para ${(this.bytesTotais / 1e9).toFixed(2)} GB ` +
         `(${this.nx}x${this.ny}x${this.nz}). Escolha um preset menor.`);

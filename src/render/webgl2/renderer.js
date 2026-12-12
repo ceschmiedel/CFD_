@@ -32,6 +32,8 @@
 import { Orbita, inversa, ligarOrbita } from '../mat4.js';
 import { CENA, TURBO, PRECISAO, VS_COBERTURA, programa, textura2D } from './comum.js';
 import { VolumeFumacaGL } from './fumaca.js';
+import { FiletesGL } from './filete.js';
+import { faixaComGanho } from '../escalaCp.js';
 
 /* ─────────────────────────────────────────────────────────────── partículas */
 
@@ -156,6 +158,7 @@ ${CENA}
 ${LER_PARTICULA}
 uniform vec4 uRasa;   // alongamento, altura da faixa, meia-largura (px), intensidade
 uniform vec4 uRasaB;  // mundo por pixel, traço máximo (céls), distância da câmera, _
+uniform vec4 uRasaC;  // foco lateral: centro em y (céls), meia-largura cheia (céls), piso, _
 out vec2 vUv;
 out vec4 vCor;
 
@@ -201,8 +204,12 @@ void main() {
   float entrada = smoothstep(0.0, 10.0, pos.x);
   float longe = length(uOlho - cabeca) / max(uRasaB.z, 1e-3);
   float bruma = 1.0 / (1.0 + pow(max(longe - 1.0, 0.0) * 1.6, 2.0));
+  /* Foco lateral: cheios na faixa do corpo, esmaecendo para os lados. Ver o
+     comentário no shader WGSL das rasantes. */
+  float lado = max(abs(pos.y - uRasaC.x) - uRasaC.y, 0.0) / max(1.6 * uRasaC.y, 1.0);
+  float foco = uRasaC.z + (1.0 - uRasaC.z) * exp(-lado * lado);
   float a = 0.6 * uRasa.w * clamp(v * 0.9, 0.0, 1.6) * alto * vida * entrada
-          * bruma * ant.w;
+          * bruma * foco * ant.w;
   vec3 cor = mix(vec3(0.50, 0.68, 1.0), vec3(0.92, 0.96, 1.0),
                  clamp(v * 0.45, 0.0, 1.0));
   vCor = vec4(cor, a);
@@ -246,6 +253,27 @@ bool ehSolido(vec3 p) {
   return t == 1u || t == 4u || t == 7u;
 }
 
+/* A pressão interpolada entre os oito centros de célula vizinhos, contando só
+   os que são fluido. Ver deltaSuave no renderizador WGSL: célula inteira pinta
+   a carroceria em ladrilhos do tamanho de um voxel. */
+float deltaSuave(vec3 p) {
+  vec3 q = p - 0.5;
+  vec3 i0 = floor(q);
+  vec3 f = q - i0;
+  float soma = 0.0;
+  float peso = 0.0;
+  for (int k = 0; k < 8; k++) {
+    vec3 o = vec3(float(k & 1), float((k >> 1) & 1), float((k >> 2) & 1));
+    vec3 c = i0 + o + 0.5;
+    if (ehSolido(c)) { continue; }
+    vec3 w3 = mix(1.0 - f, f, o);
+    float w = w3.x * w3.y * w3.z + 1e-4;
+    soma += amostrar(c).w * w;
+    peso += w;
+  }
+  return peso > 0.0 ? soma / peso : amostrar(p).w;
+}
+
 void main() {
   /* A normal sai das derivadas de tela: dá a normal da FACE, que é a certa
      para malha importada onde vértices são compartilhados entre painéis que
@@ -256,7 +284,7 @@ void main() {
   vec3 n = normalize(cross(dFdx(vMundo), dFdy(vMundo)));
   vec3 fora = vLattice + n * 1.8;
   if (ehSolido(fora)) { fora = vLattice - n * 1.8; }
-  float delta = amostrar(fora).w;
+  float delta = deltaSuave(fora);
 
   /* Cp = (p - p_inf)/(1/2 rho U^2); no lattice p = c_s^2 delta com c_s^2 = 1/3
      e rho = 1, então Cp = delta / (1.5 u_lb^2). */
@@ -267,8 +295,11 @@ void main() {
   float esp = pow(max(dot(reflect(-luz, n), normalize(vec3(0.0, 0.0, 1.0))), 0.0), 24.0);
 
   vec3 base = vec3(0.72, 0.74, 0.78);
+  /* A faixa vem do que está na superfície (uRelogio.zw) — ver o shader WGSL.
+     Azul na sucção, vermelho na estagnação. */
   if (uOpcoes.x > 0.5) {
-    base = turbo(clamp(1.0 - (cp * uOpcoes.y + 2.0) / 3.0, 0.0, 1.0));
+    float faixa = max(uRelogio.w - uRelogio.z, 1e-4);
+    base = turbo(clamp((cp - uRelogio.z) / faixa, 0.0, 1.0));
   }
   oCor = vec4(base * dif + vec3(esp * 0.25), 1.0);
 }`;
@@ -321,8 +352,12 @@ export class RendererWebGL2 {
     this.canvas = canvas;
     this.camera = new Orbita({ alvo: [0, 0, 0.35], distancia: 2.6 });
     this.opcoes = {
-      cp: true, ganhoCp: 1.0, esteiras: false, corpo: true, fumaca: true,
-      rasantes: true, uCinto: 0, passosPorSegundo: 0,
+      /* Os mesmos padrões do caminho WebGPU: filetes ligados, volume de
+         fumaça desligado. O volume vinha ligado aqui porque era a única fumaça
+         que este backend tinha — e o painel, que é um só para os dois, dizia
+         o contrário. */
+      cp: true, ganhoCp: 1.0, esteiras: false, corpo: true, fumaca: false,
+      rasantes: true, filetes: true, uCinto: 0, passosPorSegundo: 0,
     };
     this.quadro = 0;
     this.deslocPiso = 0;
@@ -340,6 +375,9 @@ export class RendererWebGL2 {
   _ligarInteracao() {
     ligarOrbita(this.canvas, this.camera);
   }
+
+  /** A faixa da escala do Cp em uso: a medida pelo app, com o contraste. */
+  faixaCp() { return faixaComGanho(this.opcoes.faixaCp, this.opcoes.ganhoCp); }
 
   /* ───────────────────────────────────────────────────────────── montagem */
 
@@ -374,13 +412,18 @@ export class RendererWebGL2 {
     this.rasantes.params = {
       alongamento: 5.0, tracoMaximo: 16,
       altura: Math.max(6, solver.nz * 0.22),
-      larguraPixels: 1.1, intensidade: 1.0,
+      larguraPixels: 1.1, intensidade: 0.6,
+      focoY: solver.ny * 0.5, focoLargura: solver.ny, focoPiso: 0.14,
     };
     this._semearRasantes();
 
     this.fumaca?.destruir();
     this.fumaca = new VolumeFumacaGL(gl, solver);
     this.fumaca.preparar();
+
+    this.filetes?.destruir();
+    this.filetes = new FiletesGL(gl, solver);
+    this.filetes.preparar();
 
     this.alvos = null;   // força recriação no próximo desenho
   }
@@ -455,9 +498,12 @@ export class RendererWebGL2 {
     /* O que o duplo clique restaura. */
     this.camera.padrao = { alvo: this.camera.alvo.slice(), distancia: this.camera.distancia };
     this.fumaca?.posicionarRake(extentos);
+    this.filetes?.posicionarRake(extentos);
     if (this.rasantes) {
       const alturaCorpo = Math.max(extentos.tamanho[2], 4);
       this.rasantes.params.altura = Math.min(solver.nz * 0.5, alturaCorpo * 1.5);
+      this.rasantes.params.focoY = extentos.centro[1];
+      this.rasantes.params.focoLargura = Math.max(extentos.tamanho[1], 6);
       this._semearRasantes();
     }
   }
@@ -543,7 +589,8 @@ export class RendererWebGL2 {
     const f = this.fumaca;
     gl.uniform4f(u.uFumo, f?.params.densidade ?? 0, f?.params.g ?? 0,
       f?.params.passos ?? 1, f?.params.passosLuz ?? 1);
-    gl.uniform4f(u.uRelogio, this._dtVisual, this._subpassos, 0, 0);
+    const fx = this.faixaCp();
+    gl.uniform4f(u.uRelogio, this._dtVisual, this._subpassos, fx[0], fx[1]);
 
     gl.activeTexture(gl.TEXTURE0 + unidadeLivre);
     gl.bindTexture(gl.TEXTURE_2D, s.macrosTex);
@@ -620,6 +667,10 @@ export class RendererWebGL2 {
       this._avancarParticulas(this.progs.advRasantes, this.rasantes,
         this.rasantes.params.altura);
     }
+    if (this.opcoes.filetes && this.filetes && this._dtVisual > 0) {
+      gl.bindVertexArray(this.vao);
+      this.filetes.avancar((prog) => this._ligarCena(prog));
+    }
     if (this.opcoes.fumaca && this.fumaca) {
       this.fumaca.avancar(this._dtVisual, (prog) => this._ligarCena(prog));
     }
@@ -689,7 +740,17 @@ export class RendererWebGL2 {
          vem da câmera porque em retrato ele muda com o formato da janela. */
       const mundoPorPixel = 2 * Math.tan(this.camera.fov(aspecto) / 2) / this.canvas.height;
       gl.uniform4f(p.u.uRasaB, mundoPorPixel, r.tracoMaximo, this.camera.distancia, 0);
+      gl.uniform4f(p.u.uRasaC, r.focoY, r.focoLargura, r.focoPiso, 0);
       gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, this.rasantes.n);
+    }
+
+    /* Filetes: fitas aditivas, como as rasantes — testam a profundidade para
+       sumirem atrás do carro e não a escrevem. */
+    if (this.opcoes.filetes && this.filetes) {
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE);
+      const mundoPorPixel = 2 * Math.tan(this.camera.fov(aspecto) / 2) / this.canvas.height;
+      this.filetes.desenhar((prog) => this._ligarCena(prog), mundoPorPixel);
     }
 
     /* ─── fumaça: lê a profundidade que a cena opaca acabou de escrever ─── */

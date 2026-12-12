@@ -328,12 +328,15 @@ export class VolumeFumacaGL {
     const e = extentos;
     const largura = Math.max(e.tamanho[1], 4);
     const altura = Math.max(e.tamanho[2], 4);
+    /* Folga de 1,6 da largura e 1,6 da altura. Eram 2,3 e 2,3: mais da
+     * metade dos filamentos passava a um carro de distância sem sentir nada,
+     * e vistos de lado empilhavam num lençol cinza por cima do corpo. */
     this.rake = {
       x: Math.max(3, e.min[0] - Math.max(10, e.tamanho[0] * 0.55)),
-      y0: Math.max(1, e.centro[1] - largura * 1.15),
-      y1: Math.min(this.ny - 2, e.centro[1] + largura * 1.15),
+      y0: Math.max(1, e.centro[1] - largura * 0.8),
+      y1: Math.min(this.ny - 2, e.centro[1] + largura * 0.8),
       z0: 1,
-      z1: Math.min(this.nz - 2, altura * 2.3),
+      z1: Math.min(this.nz - 2, altura * 1.6),
     };
     this._recalcularGrade();
   }
@@ -349,8 +352,17 @@ export class VolumeFumacaGL {
   _recalcularGrade() {
     const r = this.rake;
     if (!r) return;
-    r.passoY = (r.y1 - r.y0) / Math.max(this.params.colunas, 1);
-    r.passoZ = (r.z1 - r.z0) / Math.max(this.params.linhas, 1);
+    /* O VOLUME NÃO SUSTENTA FILAMENTOS A MENOS DE ~3 CÉLULAS UM DO OUTRO. O
+     * mais fino que sobrevive à advecção tem perto de uma célula de raio, e
+     * dois desses a duas células de distância são uma placa, não dois
+     * filetes. O painel pede uma contagem que serve aos filetes de geometria
+     * (finos em pixels, cabem quantos se quiser); aqui ela é limitada ao que
+     * a resolução do lattice consegue manter separado. */
+    const cabem = (vao) => Math.max(1, Math.floor(vao / 3.2));
+    const nc = Math.max(1, Math.min(this.params.colunas, cabem(r.y1 - r.y0)));
+    const nl = Math.max(1, Math.min(this.params.linhas, cabem(r.z1 - r.z0)));
+    r.passoY = (r.y1 - r.y0) / nc;
+    r.passoZ = (r.z1 - r.z0) / nl;
     r.raio = Math.min(2.8, Math.max(0.7, 0.3 * Math.min(r.passoY, r.passoZ)));
   }
 

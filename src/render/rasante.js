@@ -73,6 +73,7 @@ const RASA_STRUCT = `
 struct Rasa {
   a: vec4<f32>,   // alongamento, altura da faixa (céls), meia-largura (px), intensidade
   b: vec4<f32>,   // mundo por pixel a 1 de distância, traço máximo (céls), distância da câmera, _
+  c: vec4<f32>,   // foco lateral: centro em y (céls), meia-largura cheia (céls), piso, _
 };
 @group(0) @binding(3) var<uniform> R: Rasa;`;
 
@@ -245,8 +246,18 @@ fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> Saida
    * tapete fechado que mostrava o chão inteiro em movimento e não deixava ver
    * mais nada — nem a grade, nem a esteira do carro. Um punhado de riscos
    * passando diz a mesma coisa e deixa a cena visível. */
+  /* FOCO LATERAL. O piso tem a largura do domínio inteiro, cinco comprimentos
+   * de carro, e quatro quintos dele são corrente livre: traços idênticos,
+   * paralelos, sem nada para contar. Com todos no mesmo brilho eles viram o
+   * assunto da imagem e o carro passa a ser um detalhe no meio de um campo de
+   * riscos. Cheios na faixa do corpo — onde o ar desvia, acelera sob o
+   * assoalho e morre na esteira — e esmaecendo para os lados até um piso que
+   * ainda diz "o chão está passando" sem competir com o que importa. */
+  let lado = max(abs(p.pos.y - R.c.x) - R.c.y, 0.0) / max(1.6 * R.c.y, 1.0);
+  let foco = R.c.z + (1.0 - R.c.z) * exp(-lado * lado);
+
   let a = 0.8 * R.a.w * clamp(v * 0.9, 0.0, 1.6) * alto * vida * entrada
-        * bruma * p.ant.w;
+        * bruma * foco * p.ant.w;
   /* Azul frio no ar lento, quase branco no rápido — um risco de um pixel perde
    * cor se for saturado demais. Deliberadamente FORA da paleta turbo: turbo é
    * a escala quantitativa do Cp e das esteiras, e uma segunda camada usando as
@@ -301,7 +312,12 @@ export class Rasantes {
        * não uma fita, largo o bastante para o rasterizador não comer metade
        * dos traços por falta de cobertura. */
       larguraPixels: 1.1,
-      intensidade: 1.0,
+      intensidade: 0.6,
+      /* Foco lateral — ver o shader. Reposicionado pelo corpo; até lá, o
+       * domínio inteiro está "em foco". */
+      focoY: solver.ny * 0.5,
+      focoLargura: solver.ny,
+      focoPiso: 0.14,
     };
   }
 
@@ -319,7 +335,7 @@ export class Rasantes {
 
     this.uRasa?.destroy();
     this.uRasa = d.createBuffer({
-      size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+      size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
 
     const entradas = (tipoParts) => [
@@ -413,14 +429,17 @@ export class Rasantes {
   posicionarFaixa(extentos) {
     const alturaCorpo = Math.max(extentos.tamanho[2], 4);
     this.params.altura = Math.min(this.solver.nz * 0.5, alturaCorpo * 1.5);
+    this.params.focoY = extentos.centro[1];
+    this.params.focoLargura = Math.max(extentos.tamanho[1], 6);
     this.semear();
   }
 
   _escreverUniforme({ mundoPorPixel, distanciaCamera }) {
     const p = this.params;
-    const f = new Float32Array(8);
+    const f = new Float32Array(12);
     f.set([p.alongamento, p.altura, p.larguraPixels, p.intensidade], 0);
     f.set([mundoPorPixel, p.tracoMaximo, distanciaCamera, 0], 4);
+    f.set([p.focoY, p.focoLargura, p.focoPiso, 0], 8);
     this.device.queue.writeBuffer(this.uRasa, 0, f);
   }
 

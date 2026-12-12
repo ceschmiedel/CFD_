@@ -43,6 +43,7 @@
 import { Orbita, inversa, ligarOrbita } from './mat4.js';
 import { CENA, TURBO, CENA_BYTES } from './comum.js';
 import { VolumeFumaca } from './fumaca.js';
+import { faixaComGanho } from './escalaCp.js';
 import { Rasantes } from './rasante.js';
 import { Filetes } from './filete.js';
 
@@ -171,6 +172,36 @@ fn ehSolido(p: vec3<f32>) -> bool {
   return t == 1u || t == 4u || t == 7u;
 }
 
+/*
+ * A pressão num ponto, interpolada entre os oito centros de célula vizinhos —
+ * contando só os que são FLUIDO.
+ *
+ * Ler a célula inteira (o que amostrar() faz) pinta a carroceria em ladrilhos
+ * do tamanho de um voxel: a 32 células no corpo, cada painel vira meia dúzia
+ * de quadrados de cor chapada. A trilinear devolve o gradiente que o campo
+ * tem. As células sólidas ficam fora da média porque a densidade dentro do
+ * corpo não é pressão de nada, e misturá-la puxaria a cor da superfície para
+ * um valor que não existe no escoamento.
+ */
+fn deltaSuave(p: vec3<f32>) -> f32 {
+  let q = p - 0.5;
+  let i0 = floor(q);
+  let f = q - i0;
+  var soma = 0.0;
+  var peso = 0.0;
+  for (var k = 0u; k < 8u; k = k + 1u) {
+    let o = vec3<f32>(f32(k & 1u), f32((k >> 1u) & 1u), f32((k >> 2u) & 1u));
+    let c = i0 + o + 0.5;
+    if (ehSolido(c)) { continue; }
+    let w3 = mix(1.0 - f, f, o);
+    let w = w3.x * w3.y * w3.z + 1e-4;
+    soma = soma + amostrar(c).w * w;
+    peso = peso + w;
+  }
+  if (peso <= 0.0) { return amostrar(p).w; }
+  return soma / peso;
+}
+
 @fragment
 fn fs(e: Saida) -> @location(0) vec4<f32> {
   // A normal sai das derivadas de tela, então ela aponta para a câmera e não
@@ -182,7 +213,7 @@ fn fs(e: Saida) -> @location(0) vec4<f32> {
 
   var fora = e.lattice + n * 1.8;
   if (ehSolido(fora)) { fora = e.lattice - n * 1.8; }
-  let delta = amostrar(fora).w;
+  let delta = deltaSuave(fora);
 
   // Cp = (p - p_inf) / (1/2 rho U^2). No lattice p = c_s^2 * delta com
   // c_s^2 = 1/3 e rho = 1, então Cp = delta / (1.5 u_lb^2).
@@ -193,11 +224,15 @@ fn fs(e: Saida) -> @location(0) vec4<f32> {
   let esp = pow(max(dot(reflect(-luz, n), normalize(vec3<f32>(0.0,0.0,1.0))), 0.0), 24.0);
 
   var base = vec3<f32>(0.72, 0.74, 0.78);
-  // Cp vai de +1 no ponto de estagnacao a valores bem negativos na succao.
-  // Mapear [-2, +1] para [0, 1] poe o azul na succao e o vermelho na
-  // estagnacao, que e a convencao de todo relatorio de tunel.
+  // A FAIXA DA ESCALA VEM DO QUE ESTÁ NA SUPERFÍCIE (C.relogio.zw, medida
+  // pelo app nos percentis do Cp em volta do corpo). Uma faixa fixa de -2 a
+  // +1 cobre qualquer corpo e por isso não mostra nenhum: um carro inteiro
+  // cabe num sexto dela e sai pintado de uma cor só. Azul na sucção, vermelho
+  // na estagnação — a convenção de todo relatório de túnel, e a legenda no
+  // HUD diz os números das pontas.
   if (C.opcoes.x > 0.5) {
-    base = turbo(clamp(1.0 - (cp * C.opcoes.y + 2.0) / 3.0, 0.0, 1.0));
+    let faixa = max(C.relogio.w - C.relogio.z, 1e-4);
+    base = turbo(clamp((cp - C.relogio.z) / faixa, 0.0, 1.0));
   }
   return vec4<f32>(base * dif + vec3<f32>(esp * 0.25), 1.0);
 }`;
@@ -483,6 +518,9 @@ export class Renderer {
     this.fumaca?.ligarProfundidade(this.vistaDepth);
   }
 
+  /** A faixa da escala do Cp em uso: a medida pelo app, com o contraste. */
+  faixaCp() { return faixaComGanho(this.opcoes.faixaCp, this.opcoes.ganhoCp); }
+
   desenhar({ uRef }) {
     if (!this.solver || !this.uCena) return;
     this._redimensionar();
@@ -546,7 +584,8 @@ export class Renderer {
     new Float32Array(buf, 192, 4).set(f
       ? [f.params.densidade, f.params.g, f.params.passos, f.params.passosLuz]
       : [0, 0, 1, 1]);
-    new Float32Array(buf, 208, 4).set([dtVisual, subpassos, 0, 0]);
+    const fx = this.faixaCp();
+    new Float32Array(buf, 208, 4).set([dtVisual, subpassos, fx[0], fx[1]]);
     d.queue.writeBuffer(this.uCena, 0, buf);
 
     const enc = d.createCommandEncoder();

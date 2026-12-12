@@ -321,7 +321,7 @@ export class Rasantes {
     };
   }
 
-  async preparar(uCena, formatoAlvo) {
+  async preparar(uCena, formatoAlvo, amostras = 1) {
     const d = this.device;
     this.uCena = uCena;
 
@@ -385,6 +385,8 @@ export class Rasantes {
         },
       }] },
       primitive: { topology: 'triangle-list' },
+      /* O mesmo número de amostras do passe opaco em que isto desenha. */
+      multisample: { count: amostras },
       /* Testa profundidade (some atrás do carro), não escreve: um traço
        * translúcido escrevendo profundidade recortaria buracos na fumaça. */
       depthStencil: {

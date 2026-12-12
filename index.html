@@ -760,6 +760,8 @@ async function _montar() {
     nParticulas: preset.cells > 8e6 ? 220000 : 150000,
   });
   app.renderer.definirMalha(prep.positions, prep.indices);
+  /* A sombra de contato sai da mesma voxelização que o solver usa. */
+  app.renderer.definirSombra(vox.tipo, grade);
   app.renderer.enquadrar(prep.extentos, app.solver);
   /* A restauração do navegador pode chegar DEPOIS da primeira montagem: o
      <select> de modelo restaurado dispara `change`, e a montagem inteira roda

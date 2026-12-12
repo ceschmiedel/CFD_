@@ -44,6 +44,12 @@ import { Orbita, inversa, ligarOrbita } from './mat4.js';
 import { CENA, TURBO, CENA_BYTES } from './comum.js';
 import { VolumeFumaca } from './fumaca.js';
 import { faixaComGanho } from './escalaCp.js';
+import { mapaDeSombra } from './sombra.js';
+
+/* Amostras do passe opaco. Quatro é o que o WebGPU garante em todo adaptador
+ * e o bastante para a silhueta da carroceria e as linhas da grade pararem de
+ * serrilhar; os traços e filetes, que são fitas de um pixel, agradecem mais. */
+const AMOSTRAS = 4;
 import { Rasantes } from './rasante.js';
 import { Filetes } from './filete.js';
 
@@ -219,10 +225,6 @@ fn fs(e: Saida) -> @location(0) vec4<f32> {
   // c_s^2 = 1/3 e rho = 1, então Cp = delta / (1.5 u_lb^2).
   let cp = delta / max(1.5 * C.escala.w * C.escala.w, 1e-12);
 
-  let luz = normalize(vec3<f32>(0.4, 0.7, 0.9));
-  let dif = 0.35 + 0.65 * max(dot(n, luz), 0.0);
-  let esp = pow(max(dot(reflect(-luz, n), normalize(vec3<f32>(0.0,0.0,1.0))), 0.0), 24.0);
-
   var base = vec3<f32>(0.72, 0.74, 0.78);
   // A FAIXA DA ESCALA VEM DO QUE ESTÁ NA SUPERFÍCIE (C.relogio.zw, medida
   // pelo app nos percentis do Cp em volta do corpo). Uma faixa fixa de -2 a
@@ -234,13 +236,57 @@ fn fs(e: Saida) -> @location(0) vec4<f32> {
     let faixa = max(C.relogio.w - C.relogio.z, 1e-4);
     base = turbo(clamp((cp - C.relogio.z) / faixa, 0.0, 1.0));
   }
-  return vec4<f32>(base * dif + vec3<f32>(esp * 0.25), 1.0);
+
+  /*
+   * A LUZ. Três termos, e cada um responde por uma coisa que faltava.
+   *
+   * A normal das derivadas de tela não tem lado: aponta para a câmera ou para
+   * longe conforme a ordem dos vértices da malha importada, e uma malha de
+   * internet tem as duas misturadas. Viramos para o observador — o que se vê
+   * de uma face é sempre o lado que está virado para quem olha.
+   *
+   * AMBIENTE DE HEMISFÉRIO, e não uma constante: a face que olha para cima
+   * recebe o céu, a que olha para baixo recebe o chão escuro. É o que separa o
+   * teto das laterais e do assoalho sem depender de onde a luz direta bate —
+   * com a constante de antes, tudo o que estava fora da luz tinha o mesmo
+   * cinza e o carro perdia o volume.
+   *
+   * ESPECULAR COM O VETOR DE VISTA DE VERDADE. Havia aqui um brilho calculado
+   * contra um eixo fixo (0,0,1): ele ficava parado no mundo enquanto a câmera
+   * girava, que é o contrário do que um reflexo faz. O meio-vetor entre a luz
+   * e o olho o põe onde ele pertence, e ele passa a deslizar sobre os painéis
+   * quando a cena gira — a pista mais forte de curvatura que existe.
+   *
+   * FRESNEL na borda: toda superfície reflete mais em ângulo rasante. É o fio
+   * de luz na silhueta que descola o carro do fundo escuro.
+   *
+   * O especular e o Fresnel são baixos de propósito quando o Cp está pintado:
+   * a cor ali é um NÚMERO, e um brilho forte por cima muda o número que se lê.
+   */
+  let vista = normalize(C.olho.xyz - e.mundo);
+  if (dot(n, vista) < 0.0) { n = -n; }
+  let luz = normalize(vec3<f32>(0.4, 0.7, 0.9));
+  let ceu = vec3<f32>(0.62, 0.68, 0.80);
+  let chao = vec3<f32>(0.14, 0.15, 0.18);
+  let ambiente = mix(chao, ceu, n.z * 0.5 + 0.5);
+  let dif = max(dot(n, luz), 0.0);
+  let meioVetor = normalize(luz + vista);
+  let esp = pow(max(dot(n, meioVetor), 0.0), 56.0);
+  let fresnel = pow(1.0 - max(dot(n, vista), 0.0), 4.0);
+  let brilho = select(1.0, 0.45, C.opcoes.x > 0.5);
+
+  let cor = base * (ambiente * 0.62 + vec3<f32>(dif * 0.70))
+          + vec3<f32>(esp * 0.55 * brilho)
+          + ceu * (fresnel * 0.22 * brilho);
+  return vec4<f32>(cor, 1.0);
 }`;
 
 /* ────────────────────────────────────────────────────────────────────  piso */
 
 const SHADER_PISO = `
 ${CENA}
+@group(0) @binding(4) var sombraTex: texture_2d<f32>;
+@group(0) @binding(5) var sombraAm: sampler;
 struct Saida { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32> };
 
 @vertex
@@ -268,7 +314,63 @@ fn fs(e: Saida) -> @location(0) vec4<f32> {
   let uv = vec2<f32>(e.uv.x - C.opcoes.w / f32(C.dim.x), e.uv.y);
   let l = abs(fract(uv * g) - 0.5) / fwidth(uv * g);
   let linha = 1.0 - min(min(l.x, l.y), 1.0);
-  return vec4<f32>(vec3<f32>(0.16, 0.19, 0.24) + linha * 0.10, 0.55 + linha * 0.25);
+  /* A sombra de contato do corpo — ver sombra.js. Escurece a cor E fecha a
+   * transparência: o piso é translúcido sobre o fundo, e uma sombra que só
+   * escurecesse a cor ficaria lavada pelo horizonte claro atrás dela. */
+  let s = textureSampleLevel(sombraTex, sombraAm, e.uv, 0.0).r;
+  /* O piso é o chão do domínio e o domínio acaba: sem esmaecer, a borda é um
+   * retângulo cortado a régua flutuando no fundo. Some nos últimos 6%. */
+  let bx = min(e.uv.x, 1.0 - e.uv.x);
+  let by = min(e.uv.y, 1.0 - e.uv.y);
+  let borda = smoothstep(0.0, 0.06, bx) * smoothstep(0.0, 0.10, by);
+  let cor = (vec3<f32>(0.16, 0.19, 0.24) + linha * 0.10) * (1.0 - 0.72 * s);
+  let alfa = (0.55 + linha * 0.25) * borda;
+  return vec4<f32>(cor, mix(alfa, 1.0, 0.55 * s * borda));
+}`;
+
+/* ─────────────────────────────────────────────────────────────────── fundo */
+
+/*
+ * O fundo: um gradiente com horizonte, desenhado antes de tudo.
+ *
+ * Uma cor chapada não tem em cima nem embaixo. Com o piso translúcido por
+ * cima, o resultado era um plano de grade suspenso no nada — e uma faixa
+ * preta no alto da tela, sem leitura de onde fica o chão quando a câmera
+ * inclina. O gradiente sai da direção do raio de cada pixel no MUNDO, então o
+ * horizonte fica onde o horizonte está e gira com a câmera: claro e frio na
+ * linha do chão, escurecendo para o zênite, e um tom de asfalto abaixo dela
+ * que continua o piso além da borda do domínio.
+ *
+ * O ruído de um bit no fim não é enfeite: um gradiente escuro em 8 bits tem
+ * poucas dezenas de níveis de um lado ao outro da tela e sai em faixas.
+ */
+const SHADER_FUNDO = `
+${CENA}
+struct Saida { @builtin(position) pos: vec4<f32>, @location(0) ndc: vec2<f32> };
+
+@vertex
+fn vs(@builtin(vertex_index) vi: u32) -> Saida {
+  var v = array<vec2<f32>, 3>(
+    vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0));
+  var o: Saida;
+  o.ndc = v[vi];
+  o.pos = vec4<f32>(v[vi], 1.0, 1.0);
+  return o;
+}
+
+@fragment
+fn fs(e: Saida) -> @location(0) vec4<f32> {
+  let h = C.invViewProj * vec4<f32>(e.ndc, 1.0, 1.0);
+  let dir = normalize(h.xyz / h.w - C.olho.xyz);
+  let horizonte = vec3<f32>(0.150, 0.180, 0.235);
+  let zenite = vec3<f32>(0.020, 0.024, 0.034);
+  let asfalto = vec3<f32>(0.052, 0.060, 0.078);
+  var cor = mix(horizonte, zenite, pow(clamp(dir.z, 0.0, 1.0), 0.42));
+  if (dir.z < 0.0) {
+    cor = mix(horizonte * 0.82, asfalto, smoothstep(0.0, 0.16, -dir.z));
+  }
+  cor = cor + (hash12(e.pos.xy) - 0.5) / 255.0;
+  return vec4<f32>(cor, 1.0);
 }`;
 
 /* ──────────────────────────────────────────────────────────────────── classe */
@@ -372,6 +474,7 @@ export class Renderer {
     const prof = {
       depthWriteEnabled: true, depthCompare: 'less', format: 'depth24plus',
     };
+    const ms = { count: AMOSTRAS };
 
     this.pAdv = d.createComputePipeline({
       layout: pla, compute: { module: mod(SHADER_ADVECCAO), entryPoint: 'main' },
@@ -383,6 +486,7 @@ export class Renderer {
       vertex: { module: mEst, entryPoint: 'vs' },
       fragment: { module: mEst, entryPoint: 'fs', targets: alvo },
       primitive: { topology: 'line-list' },
+      multisample: ms,
       /* Escreve profundidade? Não: um traço de um pixel que ocultasse a
        * carroceria atrás dele deixaria a superfície salpicada. As esteiras
        * TESTAM profundidade (somem atrás do corpo) mas não a escrevem. */
@@ -398,16 +502,41 @@ export class Renderer {
       },
       fragment: { module: mCor, entryPoint: 'fs', targets: [{ format: this.formato }] },
       primitive: { topology: 'triangle-list', cullMode: 'none' },
+      multisample: ms,
       depthStencil: prof,
     });
 
     const mPiso = mod(SHADER_PISO);
+    /* O piso tem layout próprio: os quatro buffers de todo mundo, mais o
+     * mapa de sombra e o amostrador dele. */
+    this.layoutPiso = d.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: vis, buffer: { type: 'uniform' } },
+        { binding: 1, visibility: vis, buffer: { type: 'read-only-storage' } },
+        { binding: 4, visibility: GPUShaderStage.FRAGMENT, texture: {} },
+        { binding: 5, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
+      ],
+    });
     this.pPiso = d.createRenderPipeline({
-      layout: plr,
+      layout: d.createPipelineLayout({ bindGroupLayouts: [this.layoutPiso] }),
       vertex: { module: mPiso, entryPoint: 'vs' },
       fragment: { module: mPiso, entryPoint: 'fs', targets: alvo },
       primitive: { topology: 'triangle-list' },
+      multisample: ms,
       depthStencil: { ...prof, depthWriteEnabled: false },
+    });
+    this.amSombra ??= d.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+    this._ligarSombra(null);
+
+    const mFundo = mod(SHADER_FUNDO);
+    this.pFundo = d.createRenderPipeline({
+      layout: plr,
+      vertex: { module: mFundo, entryPoint: 'vs' },
+      fragment: { module: mFundo, entryPoint: 'fs', targets: [{ format: this.formato }] },
+      primitive: { topology: 'triangle-list' },
+      multisample: ms,
+      /* No plano distante, sem escrever: tudo o que vier depois passa na frente. */
+      depthStencil: { ...prof, depthWriteEnabled: false, depthCompare: 'always' },
     });
 
     const entradas = (parts) => [
@@ -428,10 +557,10 @@ export class Renderer {
     this.rasantes = new Rasantes(d, solver, {
       n: solver.nx >= 280 ? 2000 : 1200,
     });
-    await this.rasantes.preparar(this.uCena, this.formato);
+    await this.rasantes.preparar(this.uCena, this.formato, AMOSTRAS);
     this.filetes?.destruir();
     this.filetes = new Filetes(d, solver);
-    await this.filetes.preparar(this.uCena, this.formato);
+    await this.filetes.preparar(this.uCena, this.formato, AMOSTRAS);
     this.depth = null;            // força recriação e religação da profundidade
 
     this.grupoCorpo = d.createBindGroup({
@@ -467,6 +596,35 @@ export class Renderer {
     this.fumaca?.posicionarRake(extentos);
     this.rasantes?.posicionarFaixa(extentos);
     this.filetes?.posicionarRake(extentos);
+  }
+
+  /**
+   * Sobe o mapa de sombra de contato, calculado da voxelização (sombra.js).
+   * `null` volta ao piso sem sombra.
+   */
+  definirSombra(corpo, grade) {
+    this._ligarSombra(corpo ? { dados: mapaDeSombra(corpo, grade), nx: grade.nx, ny: grade.ny } : null);
+  }
+
+  _ligarSombra(mapa) {
+    const d = this.device;
+    this.texSombra?.destroy();
+    const w = mapa?.nx ?? 1, h = mapa?.ny ?? 1;
+    this.texSombra = d.createTexture({
+      size: [w, h], format: 'r8unorm',
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+    });
+    d.queue.writeTexture({ texture: this.texSombra }, mapa?.dados ?? new Uint8Array(1),
+      { bytesPerRow: w, rowsPerImage: h }, [w, h]);
+    this.grupoPiso = d.createBindGroup({
+      layout: this.layoutPiso,
+      entries: [
+        { binding: 0, resource: { buffer: this.uCena } },
+        { binding: 1, resource: { buffer: this.solver.macros } },
+        { binding: 4, resource: this.texSombra.createView() },
+        { binding: 5, resource: this.amSombra },
+      ],
+    });
   }
 
   /** Sobe a malha do corpo (posições no espaço do lattice). */
@@ -507,8 +665,16 @@ export class Renderer {
     if (this.canvas.width === w && this.canvas.height === h && this.depth) return;
     this.canvas.width = w; this.canvas.height = h;
     this.depth?.destroy();
+    /* O alvo de cor multiamostrado: o passe opaco desenha nele e resolve na
+     * textura do canvas. A profundidade tem as mesmas amostras. */
+    this.corMS?.destroy();
+    this.corMS = this.device.createTexture({
+      size: [w, h], format: this.formato, sampleCount: AMOSTRAS,
+      usage: GPUTextureUsage.RENDER_ATTACHMENT,
+    });
+    this.vistaCorMS = this.corMS.createView();
     this.depth = this.device.createTexture({
-      size: [w, h], format: 'depth24plus',
+      size: [w, h], format: 'depth24plus', sampleCount: AMOSTRAS,
       /* TEXTURE_BINDING além de RENDER_ATTACHMENT: o ray-march da fumaça lê
          esta profundidade para parar na geometria opaca. Sem isso a fumaça
          atravessa o carro. */
@@ -632,9 +798,10 @@ export class Renderer {
 
     const rp = enc.beginRenderPass({
       colorAttachments: [{
-        view: vista,
+        view: this.vistaCorMS, resolveTarget: vista,
         clearValue: { r: 0.043, g: 0.051, b: 0.067, a: 1 },
-        loadOp: 'clear', storeOp: 'store',
+        /* O que fica é a imagem resolvida; as amostras não servem a mais nada. */
+        loadOp: 'clear', storeOp: 'discard',
       }],
       depthStencilAttachment: {
         view: this.vistaDepth,
@@ -642,8 +809,12 @@ export class Renderer {
       },
     });
 
-    rp.setPipeline(this.pPiso);
+    rp.setPipeline(this.pFundo);
     rp.setBindGroup(0, this.grupo);
+    rp.draw(3);
+
+    rp.setPipeline(this.pPiso);
+    rp.setBindGroup(0, this.grupoPiso);
     rp.draw(6);
 
     if (this.opcoes.corpo && this.vbo && this.nIndices) {

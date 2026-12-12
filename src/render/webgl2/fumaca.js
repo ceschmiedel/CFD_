@@ -195,12 +195,14 @@ void main() {
   float t0 = max(t.x, 0.0);
   float t1 = t.y;
   if (t1 <= t0) discard;
+  vec3 pOpaco = origem;
 
   /* Para na geometria opaca já desenhada: sem isto a fumaça atravessa o carro
      e o piso, e a cena perde toda a noção de profundidade. */
   float zbuf = texelFetch(uProf, ivec2(gl_FragCoord.xy), 0).r;
   if (zbuf < 1.0) {
     vec3 wOpaco = mundoDe(vNdc, zbuf * 2.0 - 1.0);
+    pOpaco = wOpaco;
     t1 = min(t1, length(wOpaco - origem));
   }
   if (t1 <= t0) discard;
@@ -249,7 +251,21 @@ void main() {
     T *= exp(-st * ds);
   }
 
-  oCor = vec4(L, 1.0 - T);
+  /* A sombra da fumaça sobre o que é opaco — ver o shader WGSL: do ponto que
+     este pixel enxerga, marcha na direção da luz e escurece o que já está
+     desenhado atrás. É o que diz a que altura um filamento está. */
+  float sombra = 1.0;
+  if (zbuf < 1.0) {
+    float cel = uEscala.x * 2.0;
+    float tauS = 0.0;
+    float j0 = hash12(gl_FragCoord.xy * 1.37 + uOpcoes.z * 0.371);
+    for (int j = 0; j < 10; j++) {
+      tauS += densidadeEm(pOpaco + luzDir * ((float(j) + 0.5 + j0) * 2.0 * cel)) * sigma * 2.0 * cel;
+    }
+    sombra = mix(1.0, exp(-tauS), 0.6);
+  }
+
+  oCor = vec4(L, 1.0 - T * sombra);
 }`;
 
 export class VolumeFumacaGL {

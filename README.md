@@ -312,6 +312,20 @@ os centros de célula de fluido, e não lida da célula inteira, que pintava a
 carroceria em ladrilhos do tamanho de um voxel. O código está em
 `src/render/escalaCp.js`.
 
+**O carro pousa no chão.** Sem sombra o modelo flutua, e a altura do assoalho
+— metade da aerodinâmica de um carro — deixa de ser legível. A sombra de
+contato é a projeção vertical do corpo VOXELIZADO, mais escura onde ele chega
+perto do piso, em duas escalas de penumbra: uma estreita que guarda a forma das
+rodas e uma larga que escapa pelos lados (`src/render/sombra.js`). É oclusão de
+estúdio, não a sombra de uma fonte — e sai da mesma voxelização que o solver
+usa, então se ela não casar com a carroceria desenhada é a malha e o lattice
+discordando. A carroceria tem ambiente de hemisfério, especular pelo vetor de
+vista e Fresnel na borda, todos reduzidos quando o C<sub>p</sub> está pintado —
+ali a cor é um número. O passe opaco é multiamostrado (4×), o fundo é um
+gradiente com horizonte pela direção do raio no mundo, e a fumaça volumétrica
+escurece o chão e o carro sob ela, que é o que diz a que altura um filamento
+está.
+
 **Velocidade se lê no chão.** Um túnel em regime estacionário é uma cena parada
 — o campo não muda, as streaklines ficam onde estão, e quem chega sem contexto
 vê um carro de enfeite numa caixa. A sensação de 30 m/s vem de onde ela vem na
@@ -373,6 +387,7 @@ src/
     filete.js                 filetes de fumaça como geometria (streaklines)
     rasante.js                traços rente ao chão, a velocidade da cena
     escalaCp.js               faixa da escala do Cp, medida na superfície
+    sombra.js                 sombra de contato, da voxelização
     comum.js, mat4.js
     webgl2/                   as mesmas camadas em GLSL ES 3.00
 tests/                        as suítes de verificação (abra no navegador)

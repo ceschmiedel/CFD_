@@ -455,6 +455,47 @@ export class SolverWebGPU {
   }
 
   /**
+   * Lê o campo macroscópico de uma CAIXA do domínio: Float32Array com
+   * (ux, uy, uz, delta) por célula, na ordem z, y, x da própria caixa.
+   *
+   * Existe para a escala de cores do Cp, que precisa saber que valores há em
+   * volta do corpo e não tem por que trazer o domínio inteiro para descobrir:
+   * a caixa de um carro no preset Média são uns poucos megabytes contra os
+   * cem do campo todo. Uma cópia por fatia z, das linhas y0..y1 inteiras —
+   * que são contíguas no buffer —, e o recorte em x é feito na CPU.
+   *
+   * Limites superiores exclusivos.
+   */
+  async lerMacrosCaixa({ x0, x1, y0, y1, z0, z1 }) {
+    const { nx, ny } = this;
+    const lx = x1 - x0, ly = y1 - y0, lz = z1 - z0;
+    if (!(lx > 0 && ly > 0 && lz > 0)) return new Float32Array(0);
+    const porFatia = nx * ly * 16;
+    const stage = this.device.createBuffer({
+      size: porFatia * lz,
+      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+    });
+    const enc = this.device.createCommandEncoder();
+    for (let z = 0; z < lz; z++) {
+      const origem = (((z0 + z) * ny + y0) * nx) * 16;
+      enc.copyBufferToBuffer(this.macros, origem, stage, z * porFatia, porFatia);
+    }
+    this.device.queue.submit([enc.finish()]);
+    await stage.mapAsync(GPUMapMode.READ);
+    const bruto = new Float32Array(stage.getMappedRange());
+    const saida = new Float32Array(lx * ly * lz * 4);
+    for (let z = 0; z < lz; z++) {
+      for (let y = 0; y < ly; y++) {
+        const de = ((z * ly + y) * nx + x0) * 4;
+        saida.set(bruto.subarray(de, de + lx * 4), ((z * ly + y) * lx) * 4);
+      }
+    }
+    stage.unmap();
+    stage.destroy();
+    return saida;
+  }
+
+  /**
    * Força sobre o corpo, em unidades de lattice, por troca de momento.
    *
    * Dois despachos e uma leitura de 16 bytes. A leitura sincroniza com a GPU,

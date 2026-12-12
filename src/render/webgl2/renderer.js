@@ -32,6 +32,9 @@
 import { Orbita, inversa, ligarOrbita } from '../mat4.js';
 import { CENA, TURBO, PRECISAO, VS_COBERTURA, programa, textura2D } from './comum.js';
 import { VolumeFumacaGL } from './fumaca.js';
+import { FiletesGL } from './filete.js';
+import { faixaComGanho } from '../escalaCp.js';
+import { mapaDeSombra } from '../sombra.js';
 
 /* ─────────────────────────────────────────────────────────────── partículas */
 
@@ -156,6 +159,7 @@ ${CENA}
 ${LER_PARTICULA}
 uniform vec4 uRasa;   // alongamento, altura da faixa, meia-largura (px), intensidade
 uniform vec4 uRasaB;  // mundo por pixel, traço máximo (céls), distância da câmera, _
+uniform vec4 uRasaC;  // foco lateral: centro em y (céls), meia-largura cheia (céls), piso, _
 out vec2 vUv;
 out vec4 vCor;
 
@@ -201,8 +205,12 @@ void main() {
   float entrada = smoothstep(0.0, 10.0, pos.x);
   float longe = length(uOlho - cabeca) / max(uRasaB.z, 1e-3);
   float bruma = 1.0 / (1.0 + pow(max(longe - 1.0, 0.0) * 1.6, 2.0));
+  /* Foco lateral: cheios na faixa do corpo, esmaecendo para os lados. Ver o
+     comentário no shader WGSL das rasantes. */
+  float lado = max(abs(pos.y - uRasaC.x) - uRasaC.y, 0.0) / max(1.6 * uRasaC.y, 1.0);
+  float foco = uRasaC.z + (1.0 - uRasaC.z) * exp(-lado * lado);
   float a = 0.6 * uRasa.w * clamp(v * 0.9, 0.0, 1.6) * alto * vida * entrada
-          * bruma * ant.w;
+          * bruma * foco * ant.w;
   vec3 cor = mix(vec3(0.50, 0.68, 1.0), vec3(0.92, 0.96, 1.0),
                  clamp(v * 0.45, 0.0, 1.0));
   vCor = vec4(cor, a);
@@ -246,6 +254,27 @@ bool ehSolido(vec3 p) {
   return t == 1u || t == 4u || t == 7u;
 }
 
+/* A pressão interpolada entre os oito centros de célula vizinhos, contando só
+   os que são fluido. Ver deltaSuave no renderizador WGSL: célula inteira pinta
+   a carroceria em ladrilhos do tamanho de um voxel. */
+float deltaSuave(vec3 p) {
+  vec3 q = p - 0.5;
+  vec3 i0 = floor(q);
+  vec3 f = q - i0;
+  float soma = 0.0;
+  float peso = 0.0;
+  for (int k = 0; k < 8; k++) {
+    vec3 o = vec3(float(k & 1), float((k >> 1) & 1), float((k >> 2) & 1));
+    vec3 c = i0 + o + 0.5;
+    if (ehSolido(c)) { continue; }
+    vec3 w3 = mix(1.0 - f, f, o);
+    float w = w3.x * w3.y * w3.z + 1e-4;
+    soma += amostrar(c).w * w;
+    peso += w;
+  }
+  return peso > 0.0 ? soma / peso : amostrar(p).w;
+}
+
 void main() {
   /* A normal sai das derivadas de tela: dá a normal da FACE, que é a certa
      para malha importada onde vértices são compartilhados entre painéis que
@@ -256,21 +285,38 @@ void main() {
   vec3 n = normalize(cross(dFdx(vMundo), dFdy(vMundo)));
   vec3 fora = vLattice + n * 1.8;
   if (ehSolido(fora)) { fora = vLattice - n * 1.8; }
-  float delta = amostrar(fora).w;
+  float delta = deltaSuave(fora);
 
   /* Cp = (p - p_inf)/(1/2 rho U^2); no lattice p = c_s^2 delta com c_s^2 = 1/3
      e rho = 1, então Cp = delta / (1.5 u_lb^2). */
   float cp = delta / max(1.5 * uEscala.w * uEscala.w, 1e-12);
 
-  vec3 luz = normalize(vec3(0.4, 0.7, 0.9));
-  float dif = 0.35 + 0.65 * max(dot(n, luz), 0.0);
-  float esp = pow(max(dot(reflect(-luz, n), normalize(vec3(0.0, 0.0, 1.0))), 0.0), 24.0);
-
   vec3 base = vec3(0.72, 0.74, 0.78);
+  /* A faixa vem do que está na superfície (uRelogio.zw) — ver o shader WGSL.
+     Azul na sucção, vermelho na estagnação. */
   if (uOpcoes.x > 0.5) {
-    base = turbo(clamp(1.0 - (cp * uOpcoes.y + 2.0) / 3.0, 0.0, 1.0));
+    float faixa = max(uRelogio.w - uRelogio.z, 1e-4);
+    base = turbo(clamp((cp - uRelogio.z) / faixa, 0.0, 1.0));
   }
-  oCor = vec4(base * dif + vec3(esp * 0.25), 1.0);
+
+  /* A luz: ambiente de hemisfério, especular pelo meio-vetor com o vetor de
+     vista de verdade, e Fresnel na borda. O raciocínio de cada termo está no
+     shader WGSL da carroceria; os números são os mesmos. */
+  vec3 vista = normalize(uOlho - vMundo);
+  if (dot(n, vista) < 0.0) { n = -n; }
+  vec3 luz = normalize(vec3(0.4, 0.7, 0.9));
+  vec3 ceu = vec3(0.62, 0.68, 0.80);
+  vec3 chao = vec3(0.14, 0.15, 0.18);
+  vec3 ambiente = mix(chao, ceu, n.z * 0.5 + 0.5);
+  float dif = max(dot(n, luz), 0.0);
+  float esp = pow(max(dot(n, normalize(luz + vista)), 0.0), 56.0);
+  float fresnel = pow(1.0 - max(dot(n, vista), 0.0), 4.0);
+  float brilho = uOpcoes.x > 0.5 ? 0.45 : 1.0;
+
+  vec3 cor = base * (ambiente * 0.62 + vec3(dif * 0.70))
+           + vec3(esp * 0.55 * brilho)
+           + ceu * (fresnel * 0.22 * brilho);
+  oCor = vec4(cor, 1.0);
 }`;
 
 /* ──────────────────────────────────────────────────────────────────── piso */
@@ -289,6 +335,7 @@ void main() {
 
 const FS_PISO = `${PRECISAO}
 ${CENA}
+uniform sampler2D uSombra;
 in vec2 vUv;
 out vec4 oCor;
 void main() {
@@ -300,7 +347,38 @@ void main() {
   vec2 uv = vec2(vUv.x - uOpcoes.w / float(uDim.x), vUv.y);
   vec2 l = abs(fract(uv * g) - 0.5) / fwidth(uv * g);
   float linha = 1.0 - min(min(l.x, l.y), 1.0);
-  oCor = vec4(vec3(0.16, 0.19, 0.24) + linha * 0.10, 0.55 + linha * 0.25);
+  /* Sombra de contato (sombra.js) e borda esmaecida — ver o shader WGSL do
+     piso: a sombra escurece a cor E fecha a transparência, e o piso some nos
+     últimos centésimos do domínio em vez de acabar a régua. */
+  float s = texture(uSombra, vUv).r;
+  float bx = min(vUv.x, 1.0 - vUv.x);
+  float by = min(vUv.y, 1.0 - vUv.y);
+  float borda = smoothstep(0.0, 0.06, bx) * smoothstep(0.0, 0.10, by);
+  vec3 cor = (vec3(0.16, 0.19, 0.24) + linha * 0.10) * (1.0 - 0.72 * s);
+  float alfa = (0.55 + linha * 0.25) * borda;
+  oCor = vec4(cor, mix(alfa, 1.0, 0.55 * s * borda));
+}`;
+
+/* ─────────────────────────────────────────────────────────────────── fundo */
+
+/* O fundo: gradiente com horizonte, pela direção do raio de cada pixel no
+   mundo. As cores e o motivo estão no shader WGSL do fundo. */
+const FS_FUNDO = `${PRECISAO}
+${CENA}
+in vec2 vNdc;
+out vec4 oCor;
+void main() {
+  vec4 h = uInvViewProj * vec4(vNdc, 1.0, 1.0);
+  vec3 dir = normalize(h.xyz / h.w - uOlho);
+  vec3 horizonte = vec3(0.150, 0.180, 0.235);
+  vec3 zenite = vec3(0.020, 0.024, 0.034);
+  vec3 asfalto = vec3(0.052, 0.060, 0.078);
+  vec3 cor = mix(horizonte, zenite, pow(clamp(dir.z, 0.0, 1.0), 0.42));
+  if (dir.z < 0.0) {
+    cor = mix(horizonte * 0.82, asfalto, smoothstep(0.0, 0.16, -dir.z));
+  }
+  cor += (hash12(gl_FragCoord.xy) - 0.5) / 255.0;
+  oCor = vec4(cor, 1.0);
 }`;
 
 /* ────────────────────────────────────────────────────────────── composição */
@@ -321,8 +399,12 @@ export class RendererWebGL2 {
     this.canvas = canvas;
     this.camera = new Orbita({ alvo: [0, 0, 0.35], distancia: 2.6 });
     this.opcoes = {
-      cp: true, ganhoCp: 1.0, esteiras: false, corpo: true, fumaca: true,
-      rasantes: true, uCinto: 0, passosPorSegundo: 0,
+      /* Os mesmos padrões do caminho WebGPU: filetes ligados, volume de
+         fumaça desligado. O volume vinha ligado aqui porque era a única fumaça
+         que este backend tinha — e o painel, que é um só para os dois, dizia
+         o contrário. */
+      cp: true, ganhoCp: 1.0, esteiras: false, corpo: true, fumaca: false,
+      rasantes: true, filetes: true, uCinto: 0, passosPorSegundo: 0,
     };
     this.quadro = 0;
     this.deslocPiso = 0;
@@ -341,6 +423,9 @@ export class RendererWebGL2 {
     ligarOrbita(this.canvas, this.camera);
   }
 
+  /** A faixa da escala do Cp em uso: a medida pelo app, com o contraste. */
+  faixaCp() { return faixaComGanho(this.opcoes.faixaCp, this.opcoes.ganhoCp); }
+
   /* ───────────────────────────────────────────────────────────── montagem */
 
   async preparar(solver, { nParticulas = 60000 } = {}) {
@@ -353,6 +438,7 @@ export class RendererWebGL2 {
 
     if (!this.progs) {
       this.progs = {
+        fundo: programa(gl, VS_COBERTURA, FS_FUNDO, 'fundo'),
         piso: programa(gl, VS_PISO, FS_PISO, 'piso'),
         corpo: programa(gl, VS_CORPO, FS_CORPO, 'corpo'),
         esteiras: programa(gl, VS_ESTEIRAS, FS_COR, 'esteiras'),
@@ -374,7 +460,8 @@ export class RendererWebGL2 {
     this.rasantes.params = {
       alongamento: 5.0, tracoMaximo: 16,
       altura: Math.max(6, solver.nz * 0.22),
-      larguraPixels: 1.1, intensidade: 1.0,
+      larguraPixels: 1.1, intensidade: 0.6,
+      focoY: solver.ny * 0.5, focoLargura: solver.ny, focoPiso: 0.14,
     };
     this._semearRasantes();
 
@@ -382,7 +469,11 @@ export class RendererWebGL2 {
     this.fumaca = new VolumeFumacaGL(gl, solver);
     this.fumaca.preparar();
 
-    this.alvos = null;   // força recriação no próximo desenho
+    this.filetes?.destruir();
+    this.filetes = new FiletesGL(gl, solver);
+    this.filetes.preparar();
+
+    this._refazerAlvos = true;   // força recriação no próximo desenho
   }
 
   /** Duas texturas de estado com ping-pong e um framebuffer por destino. */
@@ -455,11 +546,31 @@ export class RendererWebGL2 {
     /* O que o duplo clique restaura. */
     this.camera.padrao = { alvo: this.camera.alvo.slice(), distancia: this.camera.distancia };
     this.fumaca?.posicionarRake(extentos);
+    this.filetes?.posicionarRake(extentos);
     if (this.rasantes) {
       const alturaCorpo = Math.max(extentos.tamanho[2], 4);
       this.rasantes.params.altura = Math.min(solver.nz * 0.5, alturaCorpo * 1.5);
+      this.rasantes.params.focoY = extentos.centro[1];
+      this.rasantes.params.focoLargura = Math.max(extentos.tamanho[1], 6);
       this._semearRasantes();
     }
+  }
+
+  /**
+   * Sobe o mapa de sombra de contato, calculado da voxelização (sombra.js).
+   * `null` volta ao piso sem sombra.
+   */
+  definirSombra(corpo, grade) {
+    const gl = this.gl;
+    if (this.texSombra) gl.deleteTexture(this.texSombra);
+    const w = corpo ? grade.nx : 1, h = corpo ? grade.ny : 1;
+    this.texSombra = textura2D(gl, w, h, gl.R8, { filtro: 'linear' });
+    /* Uma linha de nx bytes não é múltipla de 4 em todo preset, e o
+       alinhamento padrão de 4 entortaria a imagem linha a linha. */
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RED, gl.UNSIGNED_BYTE,
+      corpo ? mapaDeSombra(corpo, grade) : new Uint8Array(1));
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
   }
 
   /** Sobe a malha do corpo (posições no espaço do lattice). */
@@ -499,7 +610,9 @@ export class RendererWebGL2 {
     const dpr = Math.min(window.devicePixelRatio || 1, compacto ? 1.75 : 2);
     const w = Math.max(1, Math.round(this.canvas.clientWidth * dpr));
     const h = Math.max(1, Math.round(this.canvas.clientHeight * dpr));
-    if (this.canvas.width === w && this.canvas.height === h && this.alvos) return;
+    if (this.canvas.width === w && this.canvas.height === h && this.alvos
+        && !this._refazerAlvos) return;
+    this._refazerAlvos = false;
     this.canvas.width = w; this.canvas.height = h;
 
     if (this.alvos) {
@@ -507,7 +620,27 @@ export class RendererWebGL2 {
       gl.deleteTexture(this.alvos.prof);
       gl.deleteFramebuffer(this.alvos.fboCena);
       gl.deleteFramebuffer(this.alvos.fboCor);
+      gl.deleteFramebuffer(this.alvos.fboMS);
+      gl.deleteRenderbuffer(this.alvos.rbCor);
+      gl.deleteRenderbuffer(this.alvos.rbProf);
     }
+
+    /* ANTIALIASING. A cena opaca é desenhada num framebuffer multiamostrado —
+       renderbuffers, que é o que o WebGL2 tem para isso — e depois RESOLVIDA
+       para as texturas de sempre com um blit, cor e profundidade. O resto do
+       quadro não muda: a fumaça continua lendo a textura de profundidade, que
+       agora chega resolvida. */
+    const amostras = Math.min(4, gl.getParameter(gl.MAX_SAMPLES));
+    const rbCor = gl.createRenderbuffer();
+    gl.bindRenderbuffer(gl.RENDERBUFFER, rbCor);
+    gl.renderbufferStorageMultisample(gl.RENDERBUFFER, amostras, gl.RGBA8, w, h);
+    const rbProf = gl.createRenderbuffer();
+    gl.bindRenderbuffer(gl.RENDERBUFFER, rbProf);
+    gl.renderbufferStorageMultisample(gl.RENDERBUFFER, amostras, gl.DEPTH_COMPONENT24, w, h);
+    const fboMS = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fboMS);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, rbCor);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, rbProf);
     const cor = textura2D(gl, w, h, gl.RGBA8);
     const prof = textura2D(gl, w, h, gl.DEPTH_COMPONENT24);
 
@@ -524,7 +657,7 @@ export class RendererWebGL2 {
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, cor, 0);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 
-    this.alvos = { cor, prof, fboCena, fboCor, w, h };
+    this.alvos = { cor, prof, fboCena, fboCor, fboMS, rbCor, rbProf, w, h };
   }
 
   /** Liga os uniformes da cena num programa. */
@@ -543,7 +676,8 @@ export class RendererWebGL2 {
     const f = this.fumaca;
     gl.uniform4f(u.uFumo, f?.params.densidade ?? 0, f?.params.g ?? 0,
       f?.params.passos ?? 1, f?.params.passosLuz ?? 1);
-    gl.uniform4f(u.uRelogio, this._dtVisual, this._subpassos, 0, 0);
+    const fx = this.faixaCp();
+    gl.uniform4f(u.uRelogio, this._dtVisual, this._subpassos, fx[0], fx[1]);
 
     gl.activeTexture(gl.TEXTURE0 + unidadeLivre);
     gl.bindTexture(gl.TEXTURE_2D, s.macrosTex);
@@ -620,13 +754,17 @@ export class RendererWebGL2 {
       this._avancarParticulas(this.progs.advRasantes, this.rasantes,
         this.rasantes.params.altura);
     }
+    if (this.opcoes.filetes && this.filetes && this._dtVisual > 0) {
+      gl.bindVertexArray(this.vao);
+      this.filetes.avancar((prog) => this._ligarCena(prog));
+    }
     if (this.opcoes.fumaca && this.fumaca) {
       this.fumaca.avancar(this._dtVisual, (prog) => this._ligarCena(prog));
     }
 
     /* ─── cena opaca, com profundidade ─── */
     const A = this.alvos;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, A.fboCena);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, A.fboMS);
     gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
     gl.viewport(0, 0, A.w, A.h);
     gl.clearColor(0.043, 0.051, 0.067, 1);
@@ -651,11 +789,25 @@ export class RendererWebGL2 {
     gl.disable(gl.CULL_FACE);
     gl.bindVertexArray(this.vao);
 
-    /* piso: testa profundidade, não escreve */
+    /* fundo: o gradiente com horizonte, por baixo de tudo */
     gl.depthMask(false);
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.BLEND);
+    this._ligarCena(this.progs.fundo);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.enable(gl.DEPTH_TEST);
+
+    /* piso: testa profundidade, não escreve */
     gl.enable(gl.BLEND);
     gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    this._ligarCena(this.progs.piso);
+    {
+      /* Antes de ligar a cena: criar a textura a liga na unidade ativa. */
+      if (!this.texSombra) this.definirSombra(null);
+      const un = this._ligarCena(this.progs.piso);
+      gl.activeTexture(gl.TEXTURE0 + un);
+      gl.bindTexture(gl.TEXTURE_2D, this.texSombra);
+      gl.uniform1i(this.progs.piso.u.uSombra, un);
+    }
     gl.drawArrays(gl.TRIANGLES, 0, 6);
 
     if (this.opcoes.corpo && this.vbo && this.nIndices) {
@@ -689,8 +841,24 @@ export class RendererWebGL2 {
          vem da câmera porque em retrato ele muda com o formato da janela. */
       const mundoPorPixel = 2 * Math.tan(this.camera.fov(aspecto) / 2) / this.canvas.height;
       gl.uniform4f(p.u.uRasaB, mundoPorPixel, r.tracoMaximo, this.camera.distancia, 0);
+      gl.uniform4f(p.u.uRasaC, r.focoY, r.focoLargura, r.focoPiso, 0);
       gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, this.rasantes.n);
     }
+
+    /* Filetes: fitas aditivas, como as rasantes — testam a profundidade para
+       sumirem atrás do carro e não a escrevem. */
+    if (this.opcoes.filetes && this.filetes) {
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE);
+      const mundoPorPixel = 2 * Math.tan(this.camera.fov(aspecto) / 2) / this.canvas.height;
+      this.filetes.desenhar((prog) => this._ligarCena(prog), mundoPorPixel);
+    }
+
+    /* ─── resolve as amostras: cor e profundidade para as texturas ─── */
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, A.fboMS);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, A.fboCena);
+    gl.blitFramebuffer(0, 0, A.w, A.h, 0, 0, A.w, A.h,
+      gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT, gl.NEAREST);
 
     /* ─── fumaça: lê a profundidade que a cena opaca acabou de escrever ─── */
     if (this.opcoes.fumaca && this.fumaca) {

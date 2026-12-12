@@ -508,6 +508,33 @@ export class SolverWebGL2 {
   }
 
   /**
+   * Lê o campo macroscópico de uma CAIXA do domínio, na ordem z, y, x da
+   * própria caixa. O par de lerMacrosCaixa do backend WebGPU, e pelo mesmo
+   * motivo: a escala do Cp só precisa do que está em volta do corpo. Aqui é um
+   * readPixels por fatia z, do retângulo da caixa dentro do ladrilho.
+   *
+   * Lê o campo como está — o passo() já o atualizou no fim do quadro.
+   * Limites superiores exclusivos.
+   */
+  async lerMacrosCaixa({ x0, x1, y0, y1, z0, z1 }) {
+    const lx = x1 - x0, ly = y1 - y0, lz = z1 - z0;
+    if (!(lx > 0 && ly > 0 && lz > 0)) return new Float32Array(0);
+    const gl = this.gl;
+    const { tx } = this.atlas;
+    const saida = new Float32Array(lx * ly * lz * 4);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fboMacros);
+    gl.readBuffer(gl.COLOR_ATTACHMENT0);
+    for (let z = 0; z < lz; z++) {
+      const zz = z0 + z;
+      const ox = (zz % tx) * this.nx, oy = Math.floor(zz / tx) * this.ny;
+      gl.readPixels(ox + x0, oy + y0, lx, ly, gl.RGBA, gl.FLOAT,
+        saida, z * lx * ly * 4);
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    return saida;
+  }
+
+  /**
    * Mede a força de repouso e passa a subtraí-la de toda medida seguinte.
    *
    * Um corpo que encosta no piso não tem fluido do outro lado na região de

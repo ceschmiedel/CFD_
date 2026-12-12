@@ -46,7 +46,7 @@ uniform vec4 uEscala;      // 1/nx, 1/ny, 1/nz, uRef
 uniform vec4 uOpcoes;      // modoCor, ganhoCp, quadro, deslocamento do piso
 uniform vec3 uOlho;        // posição da câmera, em mundo
 uniform vec4 uFumo;        // densidade, anisotropia g, passos, passosLuz
-uniform vec4 uRelogio;     // dt do quadro (passos), subpassos, _, _
+uniform vec4 uRelogio;     // dt do quadro (passos), subpassos, Cp mínimo e máximo da escala
 uniform sampler2D uMacros; // (ux, uy, uz, delta) por célula, no atlas
 uniform highp usampler2D uTipoR;
 

@@ -221,7 +221,7 @@ ${CENA}
 ${FUMO_STRUCT}
 @group(0) @binding(3) var dens: texture_3d<f32>;
 @group(0) @binding(4) var amostrador: sampler;
-@group(0) @binding(5) var profundidade: texture_depth_2d;
+@group(0) @binding(5) var profundidade: texture_depth_multisampled_2d;
 
 struct Saida { @builtin(position) pos: vec4<f32>, @location(0) ndc: vec2<f32> };
 
@@ -291,12 +291,16 @@ fn fs(e: Saida) -> @location(0) vec4<f32> {
   var t0 = max(t.x, 0.0);
   var t1 = t.y;
   if (t1 <= t0) { discard; }
+  var pOpaco = origem;
 
   /* Para na geometria opaca já desenhada: sem isto a fumaça atravessa o carro
    * e o piso, e a cena perde toda a noção de profundidade. */
   let zbuf = textureLoad(profundidade, vec2<i32>(e.pos.xy), 0);
   if (zbuf < 1.0) {
+    /* A profundidade é a do passe opaco, que é multiamostrado: lemos a
+     * amostra 0, que basta para saber onde parar. */
     let wOpaco = mundoDe(e.ndc, zbuf);
+    pOpaco = wOpaco;
     t1 = min(t1, length(wOpaco - origem));
   }
   if (t1 <= t0) { discard; }
@@ -346,7 +350,30 @@ fn fs(e: Saida) -> @location(0) vec4<f32> {
     T = T * exp(-st * ds);
   }
 
-  return vec4<f32>(L, 1.0 - T);
+  /*
+   * A SOMBRA DA FUMAÇA SOBRE O QUE É OPACO.
+   *
+   * Sem ela a fumaça passa por cima do chão e do carro como um adesivo: é
+   * iluminada, tem volume, e não escurece nada embaixo — e o olho usa
+   * justamente essa sombra para decidir a que ALTURA um filamento está. Do
+   * ponto opaco que este pixel enxerga, marchamos na direção da luz somando a
+   * densidade; o que sobra de luz escurece o que já está desenhado atrás.
+   *
+   * Passos curtos de duas células, deslocados por pixel: os passos longos da
+   * marcha de luz do volume pulariam por cima de um filamento inteiro.
+   */
+  var sombra = 1.0;
+  if (zbuf < 1.0) {
+    let cel = C.escala.x * 2.0;
+    var tauS = 0.0;
+    let j0 = hash12(e.pos.xy * 1.37 + C.opcoes.z * 0.371);
+    for (var j = 0; j < 10; j = j + 1) {
+      tauS = tauS + densidadeEm(pOpaco + luzDir * ((f32(j) + 0.5 + j0) * 2.0 * cel)) * sigma * 2.0 * cel;
+    }
+    sombra = mix(1.0, exp(-tauS), 0.6);
+  }
+
+  return vec4<f32>(L, 1.0 - T * sombra);
 }`;
 
 export class VolumeFumaca {
@@ -493,7 +520,7 @@ export class VolumeFumaca {
       { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { viewDimension: '3d' } },
       { binding: 4, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
       { binding: 5, visibility: GPUShaderStage.FRAGMENT,
-        texture: { sampleType: 'depth' } },
+        texture: { sampleType: 'depth', multisampled: true } },
     ] });
     const mod = d.createShaderModule({ code: RENDER, label: 'fumaca-render' });
     this.pipeRender = d.createRenderPipeline({
@@ -541,12 +568,15 @@ export class VolumeFumaca {
     const e = extentosCorpo;
     const largura = Math.max(e.tamanho[1], 4);
     const altura = Math.max(e.tamanho[2], 4);
+    /* Folga de 1,6 da largura e 1,6 da altura. Eram 2,3 e 2,3: mais da
+     * metade dos filamentos passava a um carro de distância sem sentir nada,
+     * e vistos de lado empilhavam num lençol cinza por cima do corpo. */
     this.rake = {
       x: Math.max(3, e.min[0] - Math.max(10, e.tamanho[0] * 0.55)),
-      y0: Math.max(1, e.centro[1] - largura * 1.15),
-      y1: Math.min(this.ny - 2, e.centro[1] + largura * 1.15),
+      y0: Math.max(1, e.centro[1] - largura * 0.8),
+      y1: Math.min(this.ny - 2, e.centro[1] + largura * 0.8),
       z0: 1,
-      z1: Math.min(this.nz - 2, altura * 2.3),
+      z1: Math.min(this.nz - 2, altura * 1.6),
     };
     this._recalcularGrade();
   }
@@ -582,8 +612,17 @@ export class VolumeFumaca {
   _recalcularGrade() {
     const r = this.rake;
     if (!r) return;
-    r.passoY = (r.y1 - r.y0) / Math.max(this.params.colunas, 1);
-    r.passoZ = (r.z1 - r.z0) / Math.max(this.params.linhas, 1);
+    /* O VOLUME NÃO SUSTENTA FILAMENTOS A MENOS DE ~3 CÉLULAS UM DO OUTRO. O
+     * mais fino que sobrevive à advecção tem perto de uma célula de raio, e
+     * dois desses a duas células de distância são uma placa, não dois
+     * filetes. O painel pede uma contagem que serve aos filetes de geometria
+     * (finos em pixels, cabem quantos se quiser); aqui ela é limitada ao que
+     * a resolução do lattice consegue manter separado. */
+    const cabem = (vao) => Math.max(1, Math.floor(vao / 3.2));
+    const nc = Math.max(1, Math.min(this.params.colunas, cabem(r.y1 - r.y0)));
+    const nl = Math.max(1, Math.min(this.params.linhas, cabem(r.z1 - r.z0)));
+    r.passoY = (r.y1 - r.y0) / nc;
+    r.passoZ = (r.z1 - r.z0) / nl;
     r.raio = Math.min(2.8, Math.max(0.7, 0.3 * Math.min(r.passoY, r.passoZ)));
   }
 

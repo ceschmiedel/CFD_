@@ -301,20 +301,20 @@
   <h2>visualização</h2>
   <label class="chk"><input type="checkbox" id="oFiletes" checked autocomplete="off"> filetes de fumaça (pente)<span class="dica" tabindex="0" data-dica="Filamentos soltos por um pente de tubos a montante e levados pelo campo resolvido, como a fumaça de um túnel real. Em regime permanente coincidem com as linhas de corrente.">ⓘ</span></label>
   <label class="chk" style="margin-left:22px"><input type="checkbox" id="oFileteCor" checked autocomplete="off"> coloridos pela velocidade do ar<span class="dica" tabindex="0" data-dica="Cor pela velocidade local |u|/U∞, na mesma paleta do Cp: onde o filete fica vermelho (ar acelerado) a carroceria ao lado fica azul (pressão baixa). A escala está no HUD. Desligado, fumaça branca de túnel.">ⓘ</span></label>
-  <label class="chk"><input type="checkbox" id="oFumaca" autocomplete="off"> fumaça volumétrica<span class="dica" tabindex="0" data-dica="Fumaça como volume, advectada pelo campo e desenhada por ray-marching. Mais realista e mais cara: uns 5 fps.">ⓘ</span></label>
+  <label class="chk"><input type="checkbox" id="oFumaca" autocomplete="off"> fumaça volumétrica<span class="dica" tabindex="0" data-dica="Fumaça como volume, advectada pelo campo e desenhada por ray-marching. Leitosa e grossa — o volume vive na resolução do lattice — e mais cara: uns 5 fps. Os filetes mostram melhor por onde o ar passa.">ⓘ</span></label>
   <label>Densidade da fumaça<span class="dica" tabindex="0" data-dica="Quanta fumaça cada tubo do pente solta. Só muda a imagem, não a física.">ⓘ</span> <span class="val" id="vDens">70</span></label>
   <input type="range" id="dens" min="10" max="240" step="2" value="70" autocomplete="off">
   <label>Colunas de filamentos<span class="dica" tabindex="0" data-dica="Tubos do pente na horizontal. Menos tubos saem mais grossos e leem o carro inteiro; mais tubos saem finos e mostram detalhe onde o escoamento é organizado.">ⓘ</span> <span class="val" id="vColunas">7</span></label>
   <input type="range" id="colunas" min="1" max="20" step="1" value="9" autocomplete="off">
   <label>Linhas de filamentos<span class="dica" tabindex="0" data-dica="Tubos do pente na vertical. Vale o mesmo das colunas.">ⓘ</span> <span class="val" id="vLinhas">5</span></label>
   <input type="range" id="linhas" min="1" max="14" step="1" value="6" autocomplete="off">
-  <label class="chk"><input type="checkbox" id="oRasantes" checked autocomplete="off"> rasantes de solo<span class="dica" tabindex="0" data-dica="Traços rentes ao chão que mostram o ar passando sob o carro e em volta das rodas.">ⓘ</span></label>
-  <label>Intensidade das rasantes<span class="dica" tabindex="0" data-dica="Brilho e alongamento dos traços rasantes. Só imagem.">ⓘ</span> <span class="val" id="vRasa">1,0×</span></label>
-  <input type="range" id="rasa" min="0" max="2.5" step="0.1" value="1" autocomplete="off">
+  <label class="chk"><input type="checkbox" id="oRasantes" checked autocomplete="off"> rasantes de solo<span class="dica" tabindex="0" data-dica="Traços rentes ao chão que mostram o ar passando sob o carro e em volta das rodas. Cheios na faixa do carro, esmaecidos para os lados, onde só há corrente livre.">ⓘ</span></label>
+  <label>Intensidade das rasantes<span class="dica" tabindex="0" data-dica="Brilho e alongamento dos traços rasantes. Só imagem.">ⓘ</span> <span class="val" id="vRasa">0,6×</span></label>
+  <input type="range" id="rasa" min="0" max="2.5" step="0.1" value="0.6" autocomplete="off">
   <label class="chk"><input type="checkbox" id="oEsteiras" autocomplete="off"> esteiras de partículas<span class="dica" tabindex="0" data-dica="Partículas espalhadas pelo domínio inteiro, coloridas pela velocidade. Boas para ver a esteira atrás do carro.">ⓘ</span></label>
   <label class="chk"><input type="checkbox" id="oCorpo" checked autocomplete="off"> carroceria<span class="dica" tabindex="0" data-dica="Desenha ou esconde a malha do modelo. Escondida, a fumaça e as partículas continuam contornando o corpo, porque ele continua no lattice.">ⓘ</span></label>
-  <label class="chk"><input type="checkbox" id="oCp" checked autocomplete="off"> pintar C<sub>p</sub> na superfície<span class="dica" tabindex="0" data-dica="Coeficiente de pressão Cp = (p − p∞)/(½ρU²), lido do fluido encostado na superfície: vermelho na estagnação do nariz, azul onde o ar acelera e a pressão cai.">ⓘ</span></label>
-  <label>Ganho do C<sub>p</sub><span class="dica" tabindex="0" data-dica="Amplifica a escala de cor do Cp para realçar diferenças pequenas. Só imagem.">ⓘ</span> <span class="val" id="vGanho">1,0×</span></label>
+  <label class="chk"><input type="checkbox" id="oCp" checked autocomplete="off"> pintar C<sub>p</sub> na superfície<span class="dica" tabindex="0" data-dica="Coeficiente de pressão Cp = (p − p∞)/(½ρU²), lido do fluido encostado na superfície: vermelho na estagnação do nariz, azul onde o ar acelera e a pressão cai. A escala se ajusta ao que há na superfície deste corpo, e a barra no HUD diz os números das pontas.">ⓘ</span></label>
+  <label>Contraste do C<sub>p</sub><span class="dica" tabindex="0" data-dica="Estreita a escala de cor do Cp em torno do centro da faixa medida, para realçar diferenças pequenas. A barra no HUD acompanha. Só imagem.">ⓘ</span> <span class="val" id="vGanho">1,0×</span></label>
   <input type="range" id="ganho" min="0.2" max="4" step="0.1" value="1" autocomplete="off">
 
   <h2>verificação</h2>
@@ -372,6 +372,7 @@
 </div>
 
 <script type="module">
+import { celulasDeSuperficie, faixaMedida, suavizarFaixa, faixaComGanho } from './src/render/escalaCp.js';
 import { sondar, PRESETS, presetsPara, presetInicial } from './src/backend/caps.js';
 import { SolverWebGPU } from './src/backend/webgpu/solver.js';
 import { SolverWebGL2 } from './src/backend/webgl2/solver.js';
@@ -399,7 +400,7 @@ const $ = id => document.getElementById(id);
  */
 const PADROES = {
   comprimento: 4.7, velocidade: 30, guinada: 0, dens: 70, ganho: 1,
-  colunas: 9, linhas: 6, rasa: 1,
+  colunas: 9, linhas: 6, rasa: 0.6,
   esteira: true, les: true, inverter: false,
   oFiletes: true, oFileteCor: true, oFumaca: false, oEsteiras: false, oCorpo: true, oCp: true,
   oRasantes: true,
@@ -729,6 +730,10 @@ async function _montar() {
   app.corpo = vox.tipo;
   app.areaFrontal = areaFrontalCorpo(vox.tipo, grade);
   app.prep = prep;
+  /* As células de fluido encostadas no corpo: é nelas que a escala do Cp é
+     medida (ver src/render/escalaCp.js). A geometria só muda na montagem. */
+  app.superficie = celulasDeSuperficie(vox.tipo, grade, prep.extentos);
+  app.faixaCp = null;
 
   $('carregando').textContent =
     `alocando o lattice (${(preset.bytes / 1e9).toFixed(2)} GB)…`;
@@ -755,6 +760,8 @@ async function _montar() {
     nParticulas: preset.cells > 8e6 ? 220000 : 150000,
   });
   app.renderer.definirMalha(prep.positions, prep.indices);
+  /* A sombra de contato sai da mesma voxelização que o solver usa. */
+  app.renderer.definirSombra(vox.tipo, grade);
   app.renderer.enquadrar(prep.extentos, app.solver);
   /* A restauração do navegador pode chegar DEPOIS da primeira montagem: o
      <select> de modelo restaurado dispara `change`, e a montagem inteira roda
@@ -784,6 +791,7 @@ async function _montar() {
 
   app.solver.inicializar();
   app.janCd.limpar(); app.janCl.limpar();
+  app.renderer.opcoes.faixaCp = null;
 
   $('area').textContent = `${app.areaFrontal} céls²`;
   const bloq = app.areaFrontal / (grade.ny * grade.nz);
@@ -867,6 +875,57 @@ async function medir() {
         Math.max(Math.abs(f[0]), 1e-9);
     }
   } finally { medindo = false; }
+}
+
+/*
+ * A escala de cores do Cp, medida na superfície.
+ *
+ * A cada dois segundos lê o campo na caixa do corpo — poucos megabytes — e tira
+ * os percentis do Cp nas células encostadas nele. Durante a rampa o túnel ainda
+ * está acelerando e o Cp, que é normalizado pela velocidade FINAL, cabe em
+ * centésimos: medir ali ajustaria a escala a um campo que não é o que se vai
+ * ver, então a faixa padrão vale até a rampa terminar.
+ */
+let medindoCp = false;
+async function medirFaixaCp() {
+  const s = app.solver, sup = app.superficie;
+  if (medindoCp || montando || !s || !sup || !app.units) return;
+  if (!app.renderer.opcoes.cp || s.fatorRampa < 1) return;
+  medindoCp = true;
+  try {
+    const macros = await s.lerMacrosCaixa(sup.caixa);
+    /* A montagem pode ter trocado o solver enquanto a leitura voltava. */
+    if (app.solver !== s || app.superficie !== sup) return;
+    const medida = faixaMedida(macros, sup.indices, app.units.uLb);
+    app.faixaCp = suavizarFaixa(app.faixaCp, medida);
+    app.renderer.opcoes.faixaCp = app.faixaCp;
+  } catch (e) {
+    console.warn('[cp] leitura da faixa falhou:', e);
+  } finally { medindoCp = false; }
+}
+
+/*
+ * A legenda do Cp. A escala se ajusta sozinha, então sem os números das pontas
+ * ela não diz nada: "vermelho no nariz" em dois carros seriam duas pressões
+ * diferentes com a mesma cara. O risco marca onde está Cp = 0, a pressão da
+ * corrente livre — o que separa o que empurra do que suga.
+ */
+function legendaCp() {
+  const o = app.renderer?.opcoes;
+  if (!o?.cp || !o.corpo) return '';
+  const [a, b] = faixaComGanho(o.faixaCp, o.ganhoCp);
+  const n = (v) => v.toFixed(2).replace('.', ',').replace('-', '−');
+  const zero = (0 - a) / (b - a);
+  const temZero = zero > 0.03 && zero < 0.97;
+  const risco = temZero
+    ? `<div style="position:absolute;left:${(zero * 100).toFixed(1)}%;top:-2px;width:1px;height:11px;background:#fff"></div>`
+    : '';
+  return `<div style="margin-top:6px">pressão na carroceria, C<sub>p</sub>` +
+    (o.faixaCp ? '' : ' <span style="color:var(--tenue)">(escala provisória)</span>') +
+    (temZero ? ' <span style="color:var(--tenue)">· risco = 0</span>' : '') + `</div>` +
+    `<div style="position:relative;width:170px;height:7px;border-radius:2px;background:${TURBO_CSS};margin:3px 0 1px">${risco}</div>` +
+    `<div style="display:flex;justify-content:space-between;width:170px;color:var(--tenue)">` +
+    `<span>${n(a)}</span><span>${n(b)}</span></div>`;
 }
 
 function atualizarPainel() {
@@ -965,6 +1024,9 @@ function laco() {
     app.fps = app.quadros * 1000 / (agora - app.ultimoFps);
     app.quadros = 0; app.ultimoFps = agora;
     if (app.rodando) medir();
+    /* A faixa do Cp a cada quatro tiques (~2 s): ela muda devagar. */
+    app.tiques = (app.tiques ?? 0) + 1;
+    if (app.rodando && app.tiques % 4 === 0) medirFaixaCp();
     atualizarPainel();
 
     const u = app.units;
@@ -991,7 +1053,7 @@ function laco() {
       `travessias do domínio: <b>${(app.solver.passos / trav).toFixed(2)}</b>` +
       (app.solver.passos / trav < 3
         ? ` <span style="color:var(--alerta)">— abaixo de 3, o Cd ainda é transiente</span>` : '') +
-      legendaFiletes();
+      legendaFiletes() + legendaCp();
     $('estado').textContent = app.rodando
       ? (ehToque.matches
           ? 'um dedo gira · dois aproximam e arrastam · toque duplo recentra'
@@ -1045,7 +1107,6 @@ for (const id of ['velocidade', 'comprimento', 'les']) {
 }
 $('oEsteiras').onchange = e => { app.renderer.opcoes.esteiras = e.target.checked; };
 $('oFumaca').onchange = e => { app.renderer.opcoes.fumaca = e.target.checked; };
-/* Só existe no caminho WebGPU por enquanto; no WebGL2 o checkbox não faz nada. */
 $('oFiletes').onchange = e => { app.renderer.opcoes.filetes = e.target.checked; };
 /* `input` e não `change`: é o evento que a remontagem dispara para reaplicar
    os controles sobre filetes recém-criados, e um checkbox o emite ao clicar. */

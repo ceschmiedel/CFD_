@@ -214,15 +214,19 @@ construções de WGSL que vazaram para o IR (`select`, o cast `f32` e `gid`) sã
 definidas no preâmbulo GLSL em vez de encher o IR de condicionais por backend,
 que é como uma física escrita uma vez volta a ser duas.
 
-**A imagem também.** As quatro camadas — carroceria com C<sub>p</sub>, piso
-rolante, traços rasantes e fumaça volumétrica — existem nas duas linguagens, e
+**A imagem também.** As camadas — carroceria com C<sub>p</sub>, piso
+rolante, traços rasantes, filetes de fumaça e fumaça volumétrica — existem nas
+duas linguagens, e
 a regra que as governa é a mesma dos dois lados: tudo o que aparece na tela é o
 campo resolvido. Sem compute, as partículas passam a viver em texturas
 atualizadas por um fragment shader e são lidas no vertex shader por
 `gl_InstanceID`; o volume de fumaça é uma `TEXTURE_3D` de verdade — `RGBA16F`
 filtrável em núcleo no WebGL2 —, escrita fatia por fatia com
 `framebufferTextureLayer`, o que dá a trilinear do hardware na advecção e no
-ray-march. A cena opaca vai para um alvo fora da tela com profundidade em
+ray-march. Os filetes, que no WebGPU são dois kernels escrevendo num anel por
+tubo, viram três passes de fragment shader em que cada posição do anel
+pergunta se nasce neste quadro (`src/render/webgl2/filete.js`). A cena opaca
+vai para um alvo fora da tela com profundidade em
 textura, porque o ray-march precisa LER essa profundidade para não atravessar o
 carro.
 
@@ -296,6 +300,32 @@ pente acompanha o passo de advecção: fatia fixa com passo grande deixa buraco
 entre uma emissão e a seguinte, e o filamento sai como uma fileira de blocos —
 o que fica óbvio assim que o relógio passa a seguir a velocidade do túnel.
 
+**A escala do C<sub>p</sub> sai da superfície.** Uma faixa fixa de −2 a +1
+cobre qualquer corpo e por isso não mostra nenhum: um carro a 32 células cabe
+num quinto dela e sai pintado de uma cor só. A cada dois segundos o app lê o
+campo na caixa do corpo — poucos megabytes, não o domínio — e ajusta a escala
+aos percentis 3 e 97 do C<sub>p</sub> nas células encostadas nele, suavizando
+entre medidas para a régua não pulsar com a esteira. A barra no HUD diz os
+números das pontas e marca o zero: escala que se ajusta sozinha sem legenda faz
+duas pressões diferentes parecerem a mesma cor. A pressão é interpolada entre
+os centros de célula de fluido, e não lida da célula inteira, que pintava a
+carroceria em ladrilhos do tamanho de um voxel. O código está em
+`src/render/escalaCp.js`.
+
+**O carro pousa no chão.** Sem sombra o modelo flutua, e a altura do assoalho
+— metade da aerodinâmica de um carro — deixa de ser legível. A sombra de
+contato é a projeção vertical do corpo VOXELIZADO, mais escura onde ele chega
+perto do piso, em duas escalas de penumbra: uma estreita que guarda a forma das
+rodas e uma larga que escapa pelos lados (`src/render/sombra.js`). É oclusão de
+estúdio, não a sombra de uma fonte — e sai da mesma voxelização que o solver
+usa, então se ela não casar com a carroceria desenhada é a malha e o lattice
+discordando. A carroceria tem ambiente de hemisfério, especular pelo vetor de
+vista e Fresnel na borda, todos reduzidos quando o C<sub>p</sub> está pintado —
+ali a cor é um número. O passe opaco é multiamostrado (4×), o fundo é um
+gradiente com horizonte pela direção do raio no mundo, e a fumaça volumétrica
+escurece o chão e o carro sob ela, que é o que diz a que altura um filamento
+está.
+
 **Velocidade se lê no chão.** Um túnel em regime estacionário é uma cena parada
 — o campo não muda, as streaklines ficam onde estão, e quem chega sem contexto
 vê um carro de enfeite numa caixa. A sensação de 30 m/s vem de onde ela vem na
@@ -304,7 +334,10 @@ pelo campo, enviesados para o chão, mais compridos onde o ar corre e curtos e
 embolados na esteira; e a grade do piso rolando à velocidade do cinto, que é o
 que a condição de contorno da esteira rolante diz que o chão está fazendo. A
 direção e a velocidade são do campo resolvido — o exagero é o comprimento do
-traço, e ele estica ao longo do caminho que a partícula de fato percorreu.
+traço, e ele estica ao longo do caminho que a partícula de fato percorreu. Os
+traços são cheios na faixa do carro e esmaecem para os lados: quatro quintos do
+piso são corrente livre, riscos idênticos sem nada para contar, e no mesmo
+brilho eles viravam o assunto da imagem.
 
 **Um relógio só, e ele é tempo físico.** `u_lb` vale 0,05 a 5 m/s e a 90: mudar
 a velocidade não mexe no campo de lattice, mexe em quanto tempo **físico** vale
@@ -351,9 +384,12 @@ src/
   render/
     renderer.js               carroceria com Cp, esteiras, piso rolante
     fumaca.js                 volume, advecção MacCormack, ray-march
+    filete.js                 filetes de fumaça como geometria (streaklines)
     rasante.js                traços rente ao chão, a velocidade da cena
+    escalaCp.js               faixa da escala do Cp, medida na superfície
+    sombra.js                 sombra de contato, da voxelização
     comum.js, mat4.js
-    webgl2/                   as mesmas quatro camadas em GLSL ES 3.00
+    webgl2/                   as mesmas camadas em GLSL ES 3.00
 tests/                        as suítes de verificação (abra no navegador)
 tools/servidor.py             servidor de desenvolvimento sem cache
 examples/                     modelos 3D

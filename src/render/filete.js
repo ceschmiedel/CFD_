@@ -278,7 +278,7 @@ export class Filetes {
     };
   }
 
-  async preparar(uCena, formatoAlvo) {
+  async preparar(uCena, formatoAlvo, amostras = 1) {
     const d = this.device;
     this.uCena = uCena;
 
@@ -355,6 +355,8 @@ export class Filetes {
         },
       }] },
       primitive: { topology: 'triangle-list' },
+      /* O mesmo número de amostras do passe opaco em que isto desenha. */
+      multisample: { count: amostras },
       depthStencil: {
         format: 'depth24plus', depthWriteEnabled: false, depthCompare: 'less',
       },

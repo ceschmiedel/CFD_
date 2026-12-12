@@ -41,7 +41,7 @@ struct Cena {
    * multiplicado pelo ritmo de reprodução — ver desenhar() no renderizador.
    * Está no uniforme da CENA, e não no de cada camada, porque duas camadas com
    * relógios diferentes são duas velocidades na mesma imagem. */
-  relogio: vec4<f32>,      // dt do quadro, subpassos, _, _
+  relogio: vec4<f32>,      // dt do quadro, subpassos, Cp mínimo e máximo da escala
 };
 @group(0) @binding(0) var<uniform> C: Cena;
 @group(0) @binding(1) var<storage, read> macros: array<vec4<f32>>;

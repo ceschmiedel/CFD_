@@ -588,6 +588,23 @@ $('vBackend').textContent = BACKEND === 'webgpu'
 
 if (BACKEND === 'webgpu') {
   app.device = await SolverWebGPU.criarDevice(gpu.adapter);
+  /* Device perdido (driver reiniciou, falta de memória de vídeo, aba muito
+     tempo em segundo plano): nada mais desenha nem lê, e sem aviso o app
+     parece só ter congelado. */
+  app.device.lost.then(info => {
+    if (info.reason === 'destroyed') return;
+    app.solver = null;
+    mostrarFalha('manter a GPU', new Error(
+      `O navegador perdeu o dispositivo WebGPU (${info.reason || 'motivo não informado'}). ` +
+      `${info.message || ''}\nRecarregue a página; se repetir, tente uma resolução menor ` +
+      `ou o backend WebGL2.`));
+  });
+  /* Erros de validação e de memória do WebGPU são assíncronos e, sem isto,
+     silenciosos. No console com rótulo, para quem for investigar. */
+  app.device.addEventListener('uncapturederror', e => {
+    console.error('[webgpu]', e.error?.message ?? e.error);
+    app.ultimoErroGpu = e.error?.message ?? String(e.error);
+  });
   app.renderer = new Renderer(app.device, $('tela'));
 } else {
   /* Um contexto só, compartilhado pelo solver e pelo renderizador: as texturas
@@ -670,16 +687,48 @@ async function baixarComProgresso(url, nome) {
   return buf.buffer;
 }
 
+/*
+ * Uma falha na carga ou na montagem TEM de aparecer na tela.
+ *
+ * Nada disto tinha `catch`: um arquivo que não é modelo, uma alocação recusada
+ * ou um device perdido lançavam, a exceção ia para o console, e a tela ficava
+ * para sempre em "lendo…" ou "alocando o lattice…" — a mensagem de progresso
+ * do último passo que deu certo, que é a pior coisa para se mostrar depois de
+ * um erro. Quem abre o app não abre o console; o que ele vê é um programa
+ * travado, e não tem como saber se espera ou se recarrega.
+ */
+function mostrarFalha(oQue, e) {
+  console.error(`[${oQue}]`, e);
+  const el = $('carregando');
+  el.style.display = 'grid';
+  el.innerHTML =
+    `<div style="max-width:52ch;text-align:center;line-height:1.7;pointer-events:auto">` +
+    `<b style="color:var(--erro)">Falha ao ${oQue}.</b><br>` +
+    `<span style="color:var(--tenue);white-space:pre-wrap"></span><br><br>` +
+    `<span>Escolha outro modelo ou uma resolução menor, ou ` +
+    `<a href="" style="color:inherit">recarregue a página</a>.</span></div>`;
+  /* textContent, não innerHTML: a mensagem pode trazer o nome do arquivo. */
+  el.querySelector('span').textContent = String(e?.message ?? e).slice(0, 600);
+}
+
 async function carregarModelo(fonte, nome) {
+  /* Cargas em andamento: a montagem de um modelo anterior não pode esconder
+     a tela de progresso enquanto este ainda está baixando. */
+  app.cargas = (app.cargas ?? 0) + 1;
   $('carregando').style.display = 'grid';
   $('carregando').textContent = `lendo ${nome}…`;
   await new Promise(r => setTimeout(r, 20));
 
-  const buf = fonte instanceof ArrayBuffer
-    ? fonte
-    : await baixarComProgresso('examples/' + encodeURIComponent(fonte), nome);
-  app.malha = ler(buf, nome);
-  app.nomeArquivo = nome;
+  try {
+    const buf = fonte instanceof ArrayBuffer
+      ? fonte
+      : await baixarComProgresso('examples/' + encodeURIComponent(fonte), nome);
+    app.malha = ler(buf, nome);
+    app.nomeArquivo = nome;
+  } catch (e) {
+    mostrarFalha(`ler ${nome}`, e);
+    return;
+  } finally { app.cargas--; }
   await montar();
 }
 
@@ -698,10 +747,35 @@ let montando = false;
 async function montar() {
   /* Sem modelo não há o que montar: trocar preset, guinada ou esteira antes
      de escolher um só ajusta o controle, e o valor é lido na montagem. */
-  if (montando || !app.malha) return;
+  if (!app.malha) return;
+  /* Um pedido que chega no meio de uma montagem não pode ser descartado: o
+     controle que o disparou já mudou de valor (outro modelo, outra resolução)
+     e a cena ficaria mostrando o anterior. Fica anotado, e a montagem em
+     curso roda de novo quando terminar. */
+  if (montando) { montarDeNovo = true; return; }
   montando = true;
-  try { await _montar(); } finally { montando = false; }
+  /* Uma montagem leva de décimos de segundo a poucos segundos. Passou muito
+     disso, alguma coisa na GPU não respondeu — e é melhor dizer do que deixar
+     a mensagem de progresso parada como se estivesse tudo bem. */
+  const vigia = setTimeout(() => {
+    const el = $('carregando');
+    if (!montando || el.style.display === 'none') return;
+    el.textContent += ' — demorando mais que o esperado' +
+      (app.ultimoErroGpu ? `. A GPU reportou: ${app.ultimoErroGpu.slice(0, 300)}` : '') +
+      '. Se não avançar, recarregue a página.';
+  }, 20000);
+  try {
+    do {
+      montarDeNovo = false;
+      await _montar();
+    } while (montarDeNovo);
+  } catch (e) {
+    /* Sem solver utilizável: o laço testa `app.solver` e para de desenhar. */
+    app.solver = null;
+    mostrarFalha('montar a simulação', e);
+  } finally { montando = false; clearTimeout(vigia); }
 }
+let montarDeNovo = false;
 
 async function _montar() {
   const preset = PRESETS.find(p => p.id === selPreset.value);
@@ -743,6 +817,11 @@ async function _montar() {
    * pode alcançar um objeto cujos buffers já foram para o lixo. */
   const antigo = app.solver;
   app.solver = null;
+  /* Espera as leituras em voo antes de destruir. A força e a faixa do Cp são
+     lidas com mapAsync, que é assíncrono: destruir o buffer com o mapeamento
+     pendente rejeita a promise ("Buffer was destroyed before mapping was
+     resolved") no meio de uma medida que ainda ia usar o resultado. */
+  await Promise.allSettled([...leituras]);
   antigo?.destruir();
   app.solver = BACKEND === 'webgpu'
     ? await SolverWebGPU.criar(app.device, grade)
@@ -797,7 +876,7 @@ async function _montar() {
   const bloq = app.areaFrontal / (grade.ny * grade.nz);
   $('bloqueio').textContent = `${(bloq * 100).toFixed(2)}%`;
   $('bloqueio').className = bloq > 0.10 ? 'ruim' : (bloq > 0.05 ? 'aviso' : '');
-  $('carregando').style.display = 'none';
+  if (!app.cargas) $('carregando').style.display = 'none';
 }
 
 function aplicarEscoamento(fator = null) {
@@ -855,12 +934,24 @@ function aplicarEscoamento(fator = null) {
 
 /* ──────────────────────────────────────────────────────────────── o laço */
 
+/* As leituras da GPU em andamento — a montagem espera por elas antes de
+   destruir o solver que estão lendo. */
+const leituras = new Set();
+function acompanhar(promessa) {
+  leituras.add(promessa);
+  promessa.finally(() => leituras.delete(promessa)).catch(() => {});
+  return promessa;
+}
+
 let medindo = false;
 async function medir() {
-  if (medindo || !app.solver || !app.units) return;
+  if (medindo || montando || !app.solver || !app.units) return;
   medindo = true;
   try {
-    const f = await app.solver.medirForcas();
+    const s = app.solver;
+    const f = await acompanhar(s.medirForcas());
+    /* A montagem pode ter trocado o solver enquanto a leitura voltava. */
+    if (app.solver !== s) return;
     const g = { nx: app.solver.nx, ny: app.solver.ny, nz: app.solver.nz };
     const co = coeficientes(f, app.units, app.areaFrontal, g);
     /* Nada do que acontece durante a rampa e regime: descartado. */
@@ -874,6 +965,8 @@ async function medir() {
       app.oscParidade = Math.abs(app.solver.oscilacaoForca ?? 0) /
         Math.max(Math.abs(f[0]), 1e-9);
     }
+  } catch (e) {
+    console.warn('[força] leitura falhou:', e);
   } finally { medindo = false; }
 }
 
@@ -893,7 +986,7 @@ async function medirFaixaCp() {
   if (!app.renderer.opcoes.cp || s.fatorRampa < 1) return;
   medindoCp = true;
   try {
-    const macros = await s.lerMacrosCaixa(sup.caixa);
+    const macros = await acompanhar(s.lerMacrosCaixa(sup.caixa));
     /* A montagem pode ter trocado o solver enquanto a leitura voltava. */
     if (app.solver !== s || app.superficie !== sup) return;
     const medida = faixaMedida(macros, sup.indices, app.units.uLb);
